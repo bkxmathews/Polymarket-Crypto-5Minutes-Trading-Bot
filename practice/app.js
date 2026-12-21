@@ -8,7 +8,7 @@ const time=x=>new Date(x*1000).toLocaleTimeString('pt-BR')
 const val=x=>x==null?'—':Number(x).toFixed(3)
 const metric=(k,v)=>'<div class="card"><small>'+k+'</small><div class="value">'+v+'</div></div>'
 const actions='<div class="actions"><button class="primary" data-c="RUN">Iniciar</button><button data-c="PAUSE">Pausar</button><button data-c="STOP">Encerrar</button></div>'
-const keys={stake:'Stake',per_order:'Máximo por ordem',per_asset:'Máximo por ativo',total:'Exposição total',daily:'Perda diária UTC',drawdown:'Drawdown máximo',slots:'Posições simultâneas',price:'Preço máximo',spread:'Spread máximo',slip:'Slippage máximo',momentum:'Movimento mínimo',interval:'Intervalo em segundos'}
+const keys={stake:'Stake fixa US$ 1',per_order:'Máximo por ordem',per_asset:'Máximo por ativo',total:'Exposição total',daily:'Perda diária UTC',drawdown:'Drawdown máximo',slots:'Posições simultâneas',price:'Preço máximo',spread:'Spread máximo',slip:'Slippage máximo',momentum:'Movimento mínimo',interval:'Intervalo em segundos'}
 let tab=0,data,init=false
 $('tabs').innerHTML=tabs.map((s,i)=>'<button data-i="'+i+'">'+s+'</button>').join('')
 $('tabs').onclick=e=>{if(e.target.dataset.i){tab=Number(e.target.dataset.i);draw();window.scrollTo(0,0)}}
@@ -20,11 +20,13 @@ function setup(d){
  function input(k,l,x){return '<label>'+l+'<input type="number" step="any" inputmode="decimal" id="f'+k+'" value="'+esc(x)+'"></label>'}
  $('fields').innerHTML=Object.keys(keys).map(k=>input(k,keys[k],c[k])).join('')
  $('custom').innerHTML=d.assets.map(a=>input(a,a.toUpperCase(),c.overrides[a]??'')).join('')
+ $('fields').insertAdjacentHTML('beforeend','<label><input type="checkbox" id="adaptive"> Saída simulada experimental</label>')
+ $('adaptive').checked=c.adaptive_exit
  init=true
 }
 $('form').onsubmit=e=>{
  e.preventDefault()
- const c={assets:data.assets.filter(a=>$('a'+a).checked),overrides:{}}
+ const c={adaptive_exit:$('adaptive').checked,assets:data.assets.filter(a=>$('a'+a).checked),overrides:{}}
  for(const k in keys)c[k]=['slots','interval'].includes(k)?Number($('f'+k).value):$('f'+k).value
  for(const a of data.assets)if($('f'+a).value)c.overrides[a]=$('f'+a).value
  send('SAVE',c)
@@ -80,7 +82,7 @@ function draw(){
  if(tab===0)h=(mode==='KILL'?'<p>Novas entradas bloqueadas.</p><div class="actions"><button data-c="RESET">Desarmar e manter encerrado</button></div>':actions)+
  '<div class="grid">'+metric('Saldo livre',cash(a.cash))+metric('Exposição',cash(a.exposure))+metric('PnL realizado',cash(a.pnl))+metric('Em aberto',a.slots)+'</div><h2>Monitoramento</h2>'+status+markets
  if(tab===1)h=status+markets+'<p class="sub">Preços de venda disponíveis por cota. Cotações antigas são apenas referência. Equilíbrio é a probabilidade mínima para cobrir preço limite e taxa estimada.</p>'
- if(tab===2)h='<h2>Últimas 100 intenções simuladas</h2>'+(d.orders.map(o=>'<article class="card"><div class="row"><h3>'+o.asset.toUpperCase()+' · '+o.side+'</h3><b>'+o.state+'</b></div><small>'+new Date(o.created*1000).toLocaleString('pt-BR')+' · '+o.id.slice(0,10)+'</small><p>Reserva inicial '+cash(o.budget)+' · Custo '+cash(o.spent)+'</p>'+orderInfo(o)+'<p>Cotas '+o.qty/1e6+' · Taxa '+cash(o.fees)+'</p><p>Vencedor oficial '+esc(o.winner)+' · PnL '+(o.pnl===null?'—':cash(o.pnl))+'</p></article>').join('')||'Nenhuma ordem simulada.')
+ if(tab===2)h='<h2>Últimas 100 intenções simuladas</h2>'+(d.orders.map(o=>'<article class="card"><div class="row"><h3>'+o.asset.toUpperCase()+' · '+o.side+'</h3><b>'+o.state+'</b></div><small>'+new Date(o.created*1000).toLocaleString('pt-BR')+' · '+o.id.slice(0,10)+'</small><p>Reserva inicial '+cash(o.budget)+' · Custo '+cash(o.spent)+'</p>'+orderInfo(o)+'<p>Cotas '+o.qty/1e6+' · Taxa '+cash(o.fees)+'</p>'+(o.sold?'<p>Vendidas '+o.sold/1e6+' · Restantes '+o.remaining/1e6+' · Crédito líquido '+cash(o.proceeds)+' · Taxa de saída '+cash(o.sale_fee)+'</p>':'')+'<p>Vencedor oficial '+esc(o.winner)+' · PnL '+(o.pnl===null?'—':cash(o.pnl))+'</p></article>').join('')||'Nenhuma ordem simulada.')
  if(tab===3){
  const s=d.stats,n=s.reduce((t,r)=>t+r.n,0),w=s.reduce((t,r)=>t+r.wins,0)
  const lo=Math.min(...a.curve),hi=Math.max(...a.curve)

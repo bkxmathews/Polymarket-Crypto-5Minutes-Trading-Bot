@@ -92,6 +92,8 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
                 name
             )
         page.get_by_text("Configurações", exact=True).click()
+        assert not page.locator("#adaptive").is_checked()
+        page.locator("#adaptive").check()
         page.locator("#aeth").check()
         page.locator("#fstake").fill("2")
         page.get_by_text("Salvar parâmetros").click()
@@ -99,6 +101,11 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         page.locator("#fstake").fill("1")
         page.get_by_text("Salvar parâmetros").click()
         page.get_by_text("Preferências salvas.").wait_for(timeout=3000)
+        assert page.request.get("http://127.0.0.1:8501/state").json()["config"][
+            "adaptive_exit"
+        ]
+        metrics = page.request.get("http://127.0.0.1:8501/research").json()
+        assert metrics["orders"] == 2 and metrics["horizons"]["0"]["brier"] is None
         page.get_by_text("Painel", exact=True).click()
         page.get_by_role("heading", name="ETH", exact=True).wait_for(timeout=3000)
         page.get_by_text("Parada de emergência").click()

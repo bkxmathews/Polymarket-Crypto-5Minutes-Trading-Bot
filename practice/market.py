@@ -12,6 +12,7 @@ MAX_AGE = 8
 ASSETS = ("btc", "eth", "sol", "xrp", "doge", "hype", "bnb")
 CLOB = "https://clob.polymarket.com/"
 GAMMA = "https://gamma-api.polymarket.com/markets/slug/"
+EVENTS = "https://gamma-api.polymarket.com/events/slug/"
 
 
 def require(ok, message):
@@ -34,7 +35,7 @@ class NoRedirect(http.HTTPRedirectHandler):
 
 
 def get(url):
-    require(url.startswith((CLOB, GAMMA)), "Origem bloqueada")
+    require(url.startswith((CLOB, GAMMA, EVENTS)), "Origem bloqueada")
     req = http.Request(
         url, headers={"User-Agent": "PolyPractice/2.0", "Cache-Control": "no-cache"}
     )

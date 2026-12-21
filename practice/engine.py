@@ -7,7 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from .market import MAX_AGE, GAMMA, contract, book, get, array, number, require
 from .evaluation import estimate
 from .strategy import analyze, audit
-from .ledger import event
+from .ledger import event, decode
+from . import quant, underlying, exits
+from .market import CLOB, winner
+from .telemetry import stage
 from .risk import control
 from .settlement import settle
 
@@ -93,6 +96,10 @@ class Engine:
         self.session = uuid.uuid4().hex
         self.history = {}
         self.next_settle = {}
+        self.next_label = {}
+        self.label_check = 0
+        self.maintenance = 0
+        self.next_reference = {}
         self.last_scan = {}
         self.last_stamp = {}
         with store.tx() as db:
@@ -129,24 +136,31 @@ class Engine:
             stake=c["stake"],
         )
         try:
-            raw = get(GAMMA + f"{a}-updown-5m-{start}")
-            data["gamma_ms"] = round((time.monotonic() - clock) * 1000)
-            m = contract(raw, a, start)
-            up, down = pair(m, data)
-            now = time.time()
-            up.verify(m, "UP", now)
-            down.verify(m, "DOWN", now)
-            data.update(
-                online=True,
-                spread=max(up.spread, down.spread),
-                volume=raw.get("volumeNum"),
-                depth=sum(p * q for p, q in up.asks[:3]),
-                stamp=min(up.stamp, down.stamp),
-                skew=round(abs(up.stamp - down.stamp), 3),
-                fee=m.fee,
-                cid=m.cid,
-            )
-            needs_confirmation = reference(raw, up, now, data)
+            with stage(data, 1, dict(asset=a, start=start)) as log:
+                raw = get(GAMMA + f"{a}-updown-5m-{start}")
+                data["gamma_ms"] = round((time.monotonic() - clock) * 1000)
+                m = contract(raw, a, start)
+                up, down = pair(m, data)
+                now = time.time()
+                up.verify(m, "UP", now)
+                down.verify(m, "DOWN", now)
+                data.update(
+                    online=True,
+                    spread=max(up.spread, down.spread),
+                    volume=raw.get("volumeNum"),
+                    depth=sum(p * q for p, q in up.asks[:3]),
+                    stamp=min(up.stamp, down.stamp),
+                    skew=round(abs(up.stamp - down.stamp), 3),
+                    fee=m.fee,
+                    cid=m.cid,
+                )
+                needs_confirmation = reference(raw, up, now, data)
+                log.update(
+                    decision="OK",
+                    cid=m.cid,
+                    age=round(now - data["stamp"], 3),
+                    levels=[data["up_levels"], data["down_levels"]],
+                )
             key = (m.cid, epoch)
             old, history = self.history.get(a, (None, []))
             if old != key:
@@ -161,60 +175,150 @@ class Engine:
                 )
             history = [(ts, p) for ts, p in history if 0 < now - ts <= 60]
             data["history"] = len(history)
-            intent, info = analyze(m, up, down, history, now, c, epoch)
+            with stage(data, 2, dict(history=len(history), mid=up.mid)) as log:
+                intent, info = analyze(m, up, down, history, now, c, epoch)
+                feat = quant.features(m, up, down, history, now)
+                log.update(
+                    decision=info["signal"], reason=info["reason"], features=feat
+                )
             self.history[a] = (key, (history + [(now, up.mid)])[-30:])
             self.last_stamp[a] = up.stamp
             data.update(info)
-            if intent and mode == "RUN":
-                chosen = up if intent.side == "UP" else down
+            with stage(data, 3, dict(up=up.mid, down=down.mid)) as log:
                 with self.store.tx(False) as db:
-                    require(
-                        not db.execute(
-                            "select 1 from orders where cid=?", (m.cid,)
-                        ).fetchone(),
-                        "Rodada já processada",
+                    p = quant.predict(db, m, up, down, now)
+                    pos = exits.position(db, m.cid)
+                log.update(decision="PREVISÃO", forecast=p)
+            with stage(
+                data, 4, dict(asks=[data["up"], data["down"]], fee=m.fee)
+            ) as log:
+                offers = {
+                    side: quant.opportunity(m, b, side, p, c)
+                    for side, b in [("UP", up), ("DOWN", down)]
+                }
+                log.update(decision="SHADOW", offers=offers)
+            with stage(data, 5, dict(cid=m.cid, version=p["version"])) as log:
+                shadow = quant.review(m, up, down, now, c, p, offers)
+                log.update(
+                    decision=shadow, reason=[o["reason"] for o in offers.values()]
+                )
+            data["shadow"] = shadow
+            with stage(data, 8, dict(horizon=p["horizon"])) as log:
+                with self.store.tx() as db:
+                    recorded = feat["observations"] >= 4 and quant.record(
+                        db,
+                        m,
+                        p,
+                        dict(
+                            forecast=p,
+                            features=feat,
+                            offers=offers,
+                            shadow=shadow,
+                            legacy=info["signal"],
+                            mode=mode,
+                        ),
                     )
-                    research = estimate(db, a, intent.side, intent.cap, m.fee, now)
-                    data.update(research)
-                    if "lower_edge" in research:
-                        require(
-                            research["stable"] and research["lower_edge"] > 0,
-                            "Margem incerta ou insuficiente",
+                log.update(
+                    decision="REGISTRADA"
+                    if recorded
+                    else ("AQUECIMENTO" if feat["observations"] < 4 else "JÁ AMOSTRADA")
+                )
+            if pos and mode == "RUN":
+                original = up if pos["side"] == "UP" else down
+                with stage(
+                    data, 6, dict(position=pos["id"], enabled=c["adaptive_exit"])
+                ) as log:
+                    proposal = exits.plan(pos, m, original, p, feat, c, now)
+                    data["reason"] = (
+                        proposal["reason"]
+                        if c["adaptive_exit"]
+                        else "Posição aberta · saída desativada"
+                    )
+                    log.update(
+                        decision=proposal["decision"]
+                        if c["adaptive_exit"]
+                        else "MANTER",
+                        proposal=proposal,
+                    )
+                if c["adaptive_exit"] and proposal["decision"] == "VENDER":
+                    with stage(data, 7, dict(sale=pos["id"])) as log:
+                        if needs_confirmation:
+                            confirm_pair(m, up, down, c, data)
+                        time.sleep(0.25)
+                        latest = book(m, pos["side"])
+                        receipt = exits.execute(
+                            self.store, m, latest, p, feat, epoch, proposal, original
                         )
-                    else:
-                        data["exploratory"] = True
-                from .strategy import check_intent
+                        data["reason"] = (
+                            "Venda simulada · " + str(receipt["sold"] / 1e6) + " cotas"
+                        )
+                        log.update(decision="VENDA", receipt=receipt)
+            elif intent and mode == "RUN":
+                data.update(
+                    entry_probability=p[intent.side.lower()],
+                    entry_model=p["version"],
+                    entry_validated=p["validated"],
+                )
+                with stage(
+                    data,
+                    6,
+                    dict(side=intent.side, budget=intent.budget, cap=intent.cap),
+                ) as log:
+                    chosen = up if intent.side == "UP" else down
+                    with self.store.tx(False) as db:
+                        require(
+                            not db.execute(
+                                "select 1 from orders where cid=?", (m.cid,)
+                            ).fetchone(),
+                            "Rodada já processada",
+                        )
+                        research = estimate(db, a, intent.side, intent.cap, m.fee, now)
+                        data.update(research)
+                        if "lower_edge" in research:
+                            require(
+                                research["stable"] and research["lower_edge"] > 0,
+                                "Margem incerta ou insuficiente",
+                            )
+                        else:
+                            data["exploratory"] = True
+                    from .strategy import check_intent
 
-                if needs_confirmation:
-                    confirm_pair(m, up, down, c, data)
-                check_intent(intent, m, up, down, history, time.time(), c)
-                oid = self.store.reserve(intent, evidence=data)
-                data["order"] = oid
-                if self.store.ack(oid):
-                    time.sleep(0.25)
-                    # Fresh depth after latency. No retries of financial intents.
-                    latest = book(m, intent.side)
-                    data.update(
-                        second_ask=latest.asks[0][0], second_spread=latest.spread
-                    )
-                    require(
-                        latest.tick == chosen.tick and latest.minimum == chosen.minimum,
-                        "Regras do livro mudaram",
-                    )
-                    require(latest.stamp >= chosen.stamp, "Livro de execução regrediu")
-                    require(
-                        latest.spread <= number(c["spread"]),
-                        f"Spread mudou · {latest.spread} > {c['spread']}",
-                    )
-                    data["reason"] = self.store.match(oid, latest)
-                    if data["reason"] == "REJECTED":
-                        with self.store.tx(False) as db:
-                            diag = db.execute(
-                                "select data from diagnostics where id=?", (oid,)
-                            ).fetchone()
-                            data["reason"] = json.loads(diag[0])["reason"]
-                else:
-                    data["reason"] = "Cancelada"
+                    if needs_confirmation:
+                        confirm_pair(m, up, down, c, data)
+                    check_intent(intent, m, up, down, history, time.time(), c)
+                    oid = self.store.reserve(intent, evidence=data)
+                    data["order"] = oid
+                    log.update(decision="RESERVA", order=oid)
+                with stage(data, 7, dict(order=oid)) as log:
+                    if self.store.ack(oid):
+                        time.sleep(0.25)
+                        # Fresh depth after latency. No retries of financial intents.
+                        latest = book(m, intent.side)
+                        data.update(
+                            second_ask=latest.asks[0][0], second_spread=latest.spread
+                        )
+                        require(
+                            latest.tick == chosen.tick
+                            and latest.minimum == chosen.minimum,
+                            "Regras do livro mudaram",
+                        )
+                        require(
+                            latest.stamp >= chosen.stamp, "Livro de execução regrediu"
+                        )
+                        require(
+                            latest.spread <= number(c["spread"]),
+                            f"Spread mudou · {latest.spread} > {c['spread']}",
+                        )
+                        data["reason"] = self.store.match(oid, latest)
+                        if data["reason"] == "REJECTED":
+                            with self.store.tx(False) as db:
+                                diag = db.execute(
+                                    "select data from diagnostics where id=?", (oid,)
+                                ).fetchone()
+                                data["reason"] = json.loads(diag[0])["reason"]
+                    else:
+                        data["reason"] = "Cancelada"
+                    log.update(decision=data["reason"])
             elif mode != "RUN":
                 data["reason"] = mode + " · " + info["reason"]
         except sqlite3.DatabaseError:
@@ -240,6 +344,44 @@ class Engine:
             with self.store.tx() as db:
                 event(db, "RESOLUTION_WAIT", reason(e))
 
+    def observe(self, asset, start):
+        trace = {}
+        try:
+            with stage(trace, 1, dict(asset=asset, start=start - 300)) as log:
+                try:
+                    value = underlying.previous(asset, start)
+                except (ValueError, KeyError):
+                    log["fallback"] = "Janela anterior indisponível"
+                    value = underlying.previous(asset, start - 300)
+                log.update(decision="REFERÊNCIA", value=value)
+                self.next_reference[asset] = start + 300
+        except Exception:
+            pass  # stage recorded the failure, reference is never an input to execution
+        with self.store.tx() as db:
+            event(db, "UNDERLYING", json.dumps(trace, default=str))
+
+    def label(self, m):
+        trace = {}
+        try:
+            with stage(trace, 8, dict(cid=m.cid)) as log:
+                raw = get(CLOB + "markets/" + m.cid)
+                observed = time.time()
+                side = winner(m, raw, observed)
+                log.update(decision=side or "PENDENTE")
+                if side:
+                    with self.store.tx() as db:
+                        db.execute(
+                            "insert or ignore into outcomes values(?,?,?,?)",
+                            (m.cid, side, observed, "CLOB.closed.tokens.winner"),
+                        )
+                    self.next_label.pop(m.cid, None)
+        except sqlite3.DatabaseError:
+            raise
+        except Exception:
+            pass  # retry after cooldown
+        with self.store.tx() as db:
+            event(db, "SHADOW_RESULT", json.dumps(trace))
+
     def cycle(self):
         now = time.time()
         with self.store.tx(False) as db:
@@ -252,7 +394,23 @@ class Engine:
                 )
                 if self.next_settle.get(r[0], 0) <= now
             ]
-        with ThreadPoolExecutor(8) as pool:
+            labels = []
+            if mode in ("RUN", "PAUSE") and now >= self.label_check:
+                self.label_check = now + 15
+                seen = set()
+                for r in db.execute(
+                    """select f.cid,f.market from forecasts f left join outcomes o using(cid)
+                    where f.start<=? and o.cid is null order by f.start desc""",
+                    (now - 300,),
+                ):
+                    if r["cid"] in seen:
+                        continue
+                    seen.add(r["cid"])
+                    if self.next_label.get(r["cid"], 0) <= now:
+                        labels.append(decode(r))
+                    if len(labels) >= 4:
+                        break
+        with ThreadPoolExecutor(12) as pool:
             tasks = []
             for oid in due[:8]:
                 self.next_settle[oid] = now + 30
@@ -260,11 +418,22 @@ class Engine:
             if mode in ("RUN", "PAUSE"):
                 for a in c["assets"]:
                     tasks.append(pool.submit(self.scan, a, mode, c, epoch))
+                for m in labels:
+                    self.next_label[m.cid] = now + 60
+                    tasks.append(pool.submit(self.label, m))
+                for a in c["assets"]:
+                    if self.next_reference.get(a, 0) <= now:
+                        self.next_reference[a] = now + 30
+                        tasks.append(
+                            pool.submit(self.observe, a, int(now // 300) * 300)
+                        )
             for task in tasks:
                 task.result()
         with self.store.tx() as db:
             # Retain financial history and signal evidence, bound periodic telemetry.
-            db.execute("""delete from decisions where id<(select max(id)-50000 from decisions)
+            if now >= self.maintenance:
+                self.maintenance = now + 300
+                db.execute("""delete from decisions where id<(select max(id)-50000 from decisions)
                 and data like '%"signal": "ABSTER"%'""")
             db.execute(
                 "update sessions set heartbeat=?,latency=? where id=?",

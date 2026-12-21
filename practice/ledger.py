@@ -9,6 +9,8 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal as D, ROUND_CEILING
 from .market import Market, require
 
+from . import migration
+
 UNIT = 10**6
 OPEN = ("RESERVED", "ACK", "UNKNOWN")
 SCHEMA = """
@@ -119,7 +121,7 @@ class Ledger:
         self.path = path
         with closing(self.connect()) as db:
             db.execute("pragma journal_mode=WAL")
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + migration.SCHEMA)
             db.execute("insert or ignore into control values(1,'STOP','{}',0)")
 
     def connect(self):
@@ -165,6 +167,9 @@ class Ledger:
                         k: evidence.get(k)
                         for k in (
                             "first_ask",
+                            "entry_probability",
+                            "entry_model",
+                            "entry_validated",
                             "eligible",
                             "liquidity_floor",
                             "minimum",
@@ -282,9 +287,13 @@ class Ledger:
                 "update control set mode='PAUSE', epoch=epoch+1 where mode='RUN'"
             )
             inconsistent = db.execute("""
-                 select 1 from positions where spent>budget
+                 select 1 from portfolio_v3 where spent>budget or remaining<0 or risk_cost<0
+                 or (sold>0 and (state not in ('FILLED','PARTIAL') or (remaining=0)!=(risk_cost=0)))
                  or (state in ('FILLED','PARTIAL')) != (qty>0)
-                 or (pnl is not null and (qty=0 or pnl!=(case when winner=side then qty else 0 end)-spent))
+                 or (pnl is not null and (qty=0 or pnl!=(case when winner=side then remaining else 0 end)+proceeds-spent))
                  limit 1""").fetchone()
             require(not inconsistent, "Posição inconsistente")
+            from .exits import reconcile
+
+            reconcile(db)
             event(db, "RECOVERY", "Reconciliação local concluída")

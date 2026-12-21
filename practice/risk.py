@@ -18,6 +18,7 @@ DEFAULT = dict(
     momentum="0.02",
     interval=5,
     overrides={},
+    adaptive_exit=False,
 )
 INITIAL = 100 * UNIT
 
@@ -28,7 +29,7 @@ def money(raw):
     return int(value)
 
 
-def config(raw):
+def config(raw, *, stored=False):
     require(
         type(raw) == dict and raw.keys() <= DEFAULT.keys(), "Configuração desconhecida"
     )
@@ -64,12 +65,15 @@ def config(raw):
     )
     for val in c["overrides"].values():
         number(val, D(".001"), D(".5"))
+    require(type(c["adaptive_exit"]) is bool, "Opção de saída inválida")
+    if not stored:
+        require(money(c["stake"]) == UNIT, "Stake fixa de US$ 1")
     return c
 
 
 def control(db):
     r = db.execute("select * from control").fetchone()
-    return r["mode"], config(json.loads(r["config"])), r["epoch"]
+    return r["mode"], config(json.loads(r["config"]), stored=True), r["epoch"]
 
 
 def command(store, action, settings=None):
@@ -87,6 +91,11 @@ def command(store, action, settings=None):
             mode = "STOP"
         else:
             require(mode != "KILL" or action == "KILL", "Emergência bloqueada")
+            if action == "RUN":
+                require(
+                    money(c["stake"]) == UNIT,
+                    "Salve a stake fixa de US$ 1 antes de iniciar",
+                )
             mode = action
         if mode != "RUN":
             db.execute(
@@ -104,7 +113,7 @@ def account(db, now):
     daily = exposure = slots = loss = worst = 0
     assets = {}
     curve = [INITIAL]
-    for r in db.execute("select * from results order by at,rowid"):
+    for r in db.execute("select * from realized_v3 order by at,stage,id"):
         capital += r["pnl"]
         peak = max(peak, capital)
         worst = max(worst, peak - capital)
@@ -112,8 +121,8 @@ def account(db, now):
             daily += r["pnl"]
             loss += max(0, -r["pnl"])
         curve.append(capital)
-    for r in db.execute("select * from positions where pnl is null"):
-        size = r["budget"] if r["state"] in OPEN else r["spent"]
+    for r in db.execute("select * from portfolio_v3 where pnl is null"):
+        size = r["budget"] if r["state"] in OPEN else r["risk_cost"]
         if size:
             slots += 1
             exposure += size
@@ -153,7 +162,10 @@ def validate(db, i, now):
     number(m.fee, 0, 1)
     x = i.budget
     require(
-        type(x) == int and x == money(c["stake"]) and x <= money(c["per_order"]),
+        type(x) == int
+        and x == UNIT
+        and x == money(c["stake"])
+        and x <= money(c["per_order"]),
         "Stake inválida",
     )
     a = account(db, now)

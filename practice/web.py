@@ -45,7 +45,7 @@ def snapshot(store):
                     if now >= m["start"] + 300
                     else "Cotação expirada",
                 )
-        orders = rows("select * from positions order by created desc limit 100")
+        orders = rows("select * from portfolio_v3 order by created desc limit 100")
         diagnostics = {
             r[0]: json.loads(r[1])
             for r in db.execute(
@@ -120,6 +120,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({}, 403)
         if self.path == "/state":
             return self.send(snapshot(self.server.store))
+        if self.path == "/research":
+            from .research import report
+
+            with self.server.store.tx(False) as db:
+                metrics = report(db, time.time())
+            return self.send(metrics)
         files = {
             "/": ("index.html", "text/html"),
             "/app.js": ("app.js", "text/javascript"),
