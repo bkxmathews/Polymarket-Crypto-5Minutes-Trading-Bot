@@ -133,3 +133,49 @@ class LedgerTest(unittest.TestCase):
                 ),
                 610,
             )
+
+    def test_corrupt_cost_stops_recovery(self):
+        oid = self.order()
+        self.s.match(oid, depth(), 350)
+        with self.s.tx() as db:
+            db.execute("update fills set cost=2000000")
+        with self.assertRaisesRegex(ValueError, "inconsistente"):
+            self.s.recover()
+
+    def test_mixed_levels_price_cap(self):
+        o = self.order()
+        b = replace(
+            depth(), asks=((D(".50"), D(".5")), (D(".51"), D(".5")), (D(".52"), D(100)))
+        )
+        self.assertEqual(self.s.match(o, b, 350), "PARTIAL")
+        with self.s.tx(False) as db:
+            self.assertEqual(db.execute("select count(*) from fills").fetchone()[0], 2)
+        self.assertEqual(self.balance()["exposure"], 517498)
+
+    def test_per_asset_and_max_slots(self):
+        for k, reason in [
+            ("per_asset", "ativo"),
+            ("slots", "vagas"),
+            ("drawdown", "Drawdown"),
+        ]:
+            with self.subTest(k=k):
+                store = Ledger(str(self.s.path) + k)
+                command(store, "SAVE", {k: 1})
+                command(store, "RUN")
+                store.reserve(replace(self.i, epoch=2), 350)
+                with self.assertRaisesRegex(ValueError, reason):
+                    store.reserve(
+                        replace(
+                            self.i,
+                            epoch=2,
+                            market=replace(m, cid="other", start=600),
+                            created=605,
+                        ),
+                        605,
+                    )
+
+    def test_cancel_uncommitted_after_restart(self):
+        o = self.order()
+        Ledger(self.s.path).recover()
+        self.assertEqual(self.s.match(o, depth(), 350), "CANCELLED")
+        self.assertEqual(self.balance()["cash"], 100 * UNIT)

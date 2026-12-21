@@ -37,7 +37,13 @@ class Engine:
     def scan(self, a, mode, c, epoch):
         started = time.time()
         start = int(started // 300) * 300
-        data = dict(signal="ABSTER", online=False, start=start)
+        data = dict(
+            signal="ABSTER",
+            online=False,
+            start=start,
+            session=self.session,
+            epoch=epoch,
+        )
         oid = None
         try:
             raw = get(GAMMA + f"{a}-updown-5m-{start}")
@@ -148,6 +154,9 @@ class Engine:
             for task in tasks:
                 task.result()
         with self.store.tx() as db:
+            # Retain financial history and signal evidence, bound periodic telemetry.
+            db.execute("""delete from decisions where id<(select max(id)-50000 from decisions)
+                and data like '%"signal": "ABSTER"%'""")
             db.execute(
                 "update sessions set heartbeat=?,latency=? where id=?",
                 (time.time(), time.time() - now, self.session),

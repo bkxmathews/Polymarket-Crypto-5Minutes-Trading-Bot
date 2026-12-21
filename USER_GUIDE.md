@@ -9,3 +9,7 @@
 7. Desempenho usa resultados oficiais publicados no CLOB. A curva soma apenas PnL realizado. Saldo livre deduz reservas e posições. Drawdown usa capital realizado. Posições sem vencedor ficam abertas e comprometem orçamento. A virada diária é UTC. Não extrapole estatísticas pequenas ou simulações para execução real.
 
 O banco fica no diretório pessoal. Não rode duas cópias com diretórios pessoais distintos esperando limites compartilhados. Para backup encerre o servidor e copie o diretório completo, inclusive arquivos auxiliares SQLite. Não apague o banco para contornar limites. Arquivos paper_trades.json e logs antigos não são importados e permanecem sem verificação.
+
+O indicador EV/cota é experimental. Sem histórico comparável suficiente aparece um traço. O motor registra simulações exploratórias para produzir observações, sem transformar momentum em probabilidade. O painel distingue a frequência de acertos com resultados oficiais dos valores monetários da simulação. Os limites por ordem, ativo e total devem ser crescentes ou iguais. A reserva inclui taxas e a perda potencial das posições abertas é abatida dos limites. Se o limite de perda ou drawdown for menor que a stake, o motor recusará entradas.
+
+Os logs da tela mostram os eventos e decisões mais recentes. Amostras rotineiras de abstenção antigas podem ser descartadas após 50 mil decisões. Os registros financeiros continuam no banco. Se o aparelho apresentar horário incorreto, ative sincronização automática antes de interpretar alarmes de atraso.

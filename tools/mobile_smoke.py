@@ -32,6 +32,16 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (
                 name
             )
+        page.get_by_text("Configurações", exact=True).click()
+        page.locator("#aeth").check()
+        page.locator("#fstake").fill("2")
+        page.get_by_text("Salvar parâmetros").click()
+        page.get_by_text("Limites incompatíveis").wait_for(timeout=3000)
+        page.locator("#fstake").fill("1")
+        page.get_by_text("Salvar parâmetros").click()
+        page.get_by_text("Preferências salvas.").wait_for(timeout=3000)
+        page.get_by_text("Painel", exact=True).click()
+        page.get_by_role("heading", name="ETH", exact=True).wait_for(timeout=3000)
         page.get_by_text("Parada de emergência").click()
         page.get_by_text("Emergência", exact=True).wait_for(timeout=3000)
         page.reload()

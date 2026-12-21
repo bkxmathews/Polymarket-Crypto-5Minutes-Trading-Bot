@@ -29,7 +29,11 @@ def snapshot(store):
             )
         }
         for m in markets.values():
-            if m["online"] and now - m.get("stamp", 0) > 8:
+            if m["online"] and (
+                now - m.get("stamp", 0) > 8
+                or m.get("epoch") != epoch
+                or m.get("session") != latest["id"]
+            ):
                 m.update(online=False, signal="ABSTER", reason="Último livro expirou")
         return dict(
             mode=mode,

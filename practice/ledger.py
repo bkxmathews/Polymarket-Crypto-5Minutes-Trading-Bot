@@ -15,6 +15,7 @@ SCHEMA = """
 create table if not exists control(id integer primary key check(id=1),mode text,config text,epoch integer);
 create table if not exists sessions(id text primary key,started real,heartbeat real,latency real);
 create table if not exists decisions(id integer primary key,at real,asset text,data text);
+create index if not exists decisions_asset on decisions(asset,id);
 create table if not exists events(id integer primary key,at real,kind text,detail text);
 create table if not exists orders(
  id text primary key, asset text, start integer, cid text unique, market text, side text,
@@ -168,6 +169,10 @@ class Ledger:
             order = row(db, oid)
             if order["state"] != "ACK":
                 return order["state"]
+            if db.execute("select mode from control").fetchone()[0] != "RUN":
+                db.execute("update orders set state='CANCELLED' where id=?", (oid,))
+                event(db, "CANCELLED", oid)
+                return "CANCELLED"
             m = decode(order)
             if now >= m.start + 300 or not 0 <= now - order["created"] <= 6:
                 db.execute("update orders set state='EXPIRED' where id=?", (oid,))
@@ -210,4 +215,10 @@ class Ledger:
             db.execute(
                 "update control set mode='PAUSE', epoch=epoch+1 where mode='RUN'"
             )
+            inconsistent = db.execute("""
+                 select 1 from positions where spent>budget
+                 or (state in ('FILLED','PARTIAL')) != (qty>0)
+                 or (pnl is not null and (qty=0 or pnl!=(case when winner=side then qty else 0 end)-spent))
+                 limit 1""").fetchone()
+            require(not inconsistent, "Posição inconsistente")
             event(db, "RECOVERY", "Reconciliação local concluída")
