@@ -1,0 +1,164 @@
+"""Single local simulated venue. BEGIN IMMEDIATE serializes workers and controls."""
+import json
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager, closing
+from dataclasses import asdict, dataclass
+from decimal import Decimal as D, ROUND_CEILING
+from .market import Market, number, require
+
+UNIT=10**6
+OPEN=('RESERVED','ACK','UNKNOWN')
+SCHEMA="""
+create table if not exists control(id integer primary key check(id=1),mode text,config text,epoch integer);
+create table if not exists sessions(id text primary key,started real,heartbeat real,latency real);
+create table if not exists decisions(id integer primary key,at real,asset text,data text);
+create table if not exists events(id integer primary key,at real,kind text,detail text);
+create table if not exists orders(
+ id text primary key, asset text, start integer, cid text unique, market text, side text,
+ token text, budget integer check(budget>0), cap text, created real, state text,
+ unique(asset,start));
+create table if not exists receipts(id text primary key references orders, payload text);
+create table if not exists fills(id text references orders,level integer,price text,
+ shares integer check(shares>0),cost integer check(cost>0),fee integer check(fee>=0),primary key(id,level));
+create table if not exists results(id text primary key references orders,at real,winner text,pnl integer,source text);
+create view if not exists positions as
+ select o.*,coalesce(sum(shares),0) qty,coalesce(sum(cost+fee),0) spent,
+ coalesce(sum(fee),0) fees,r.pnl,r.winner,r.at settled
+ from orders o left join fills f using(id) left join results r using(id) group by o.id;
+"""
+
+@dataclass(frozen=True)
+class Intent:
+    market: Market
+    side: str
+    token: str
+    budget: int
+    cap: D
+    created: float
+    epoch: int
+
+
+def decode(row):
+    data=json.loads(row['market'])
+    data['fee']=D(data['fee'])
+    return Market(**data)
+
+
+def event(db,kind,detail):
+    db.execute("insert into events(at,kind,detail) values(?,?,?)",(time.time(),kind,detail))
+
+
+def row(db,oid):
+    return db.execute('select * from orders where id=?',(oid,)).fetchone()
+
+
+def levels(order,book):
+    """Conservative IOC, spend includes fees. Round charges up to microdollars."""
+    remaining=order['budget']
+    rate=decode(order).fee
+    fills=[]
+    for p,size in book.asks:
+        if p>D(order['cap']):
+            break
+        per_share=p*(1-p)*rate
+        qty=min(int(size*UNIT),int(max(0,remaining-2)/(p+per_share)))
+        if not qty:
+            break
+        cost=int((qty*p).to_integral_value(rounding=ROUND_CEILING))
+        fee=int((qty*per_share).to_integral_value(rounding=ROUND_CEILING))
+        require(0<cost+fee<=remaining,'Reserva insuficiente')
+        remaining-=cost+fee
+        fills.append([str(p),qty,cost,fee])
+    return ['FILLED' if remaining<=3 else 'PARTIAL' if fills else 'REJECTED',fills]
+
+
+def apply(db,oid):
+    record=db.execute('select payload from receipts where id=?',(oid,)).fetchone()
+    require(record is not None,'Recibo ausente')
+    state,fills=json.loads(record[0])
+    require(state in ('FILLED','PARTIAL','REJECTED') and bool(fills)==(state!='REJECTED'),'Recibo inválido')
+    require(sum(c+f for p,q,c,f in fills)<=row(db,oid)['budget'],'Excesso')
+    db.executemany('insert into fills values(?,?,?,?,?,?)',[(oid,i,*f) for i,f in enumerate(fills)])
+    db.execute('update orders set state=? where id=?',(state,oid))
+    event(db,state,oid)
+
+
+class Ledger:
+    def __init__(self,path):
+        self.path=path
+        with closing(self.connect()) as db:
+            db.execute('pragma journal_mode=WAL')
+            db.executescript(SCHEMA)
+            db.execute("insert or ignore into control values(1,'STOP','{}',0)")
+
+    def connect(self):
+        db=sqlite3.connect(self.path,isolation_level=None,timeout=5)
+        db.row_factory=sqlite3.Row
+        db.execute('pragma foreign_keys=on')
+        return db
+
+    @contextmanager
+    def tx(self,write=True):
+        with closing(self.connect()) as db:
+            db.execute('begin immediate' if write else 'begin')
+            yield db
+            db.commit()
+
+    def reserve(self,intent,now=None):
+        from .risk import validate
+        with self.tx() as db:
+            m=intent.market
+            validate(db,intent,time.time() if now is None else now)
+            oid=uuid.uuid4().hex
+            db.execute("insert into orders values(?,?,?,?,?,?,?,?,?,?,'RESERVED')",
+                  (oid,m.asset,m.start,m.cid,json.dumps(asdict(m),default=str),intent.side,
+                   intent.token,intent.budget,str(intent.cap),intent.created))
+            event(db,'RESERVED',oid)
+            return oid
+
+    def ack(self,oid):
+        with self.tx() as db:
+            changed=db.execute("update orders set state='ACK' where id=? and state='RESERVED'",(oid,))
+            if changed.rowcount:
+                event(db,'ACK',oid)
+            return bool(changed.rowcount)
+
+    def match(self,oid,book,now=None,timeout=False):
+        with self.tx() as db:
+            now=time.time() if now is None else now
+            order=row(db,oid)
+            if order['state']!='ACK':
+                return order['state']
+            m=decode(order)
+            if now>=m.start+300 or not 0<=now-order['created']<=6:
+                db.execute("update orders set state='EXPIRED' where id=?",(oid,))
+                event(db,'EXPIRED',oid)
+                return 'EXPIRED'
+            book.verify(m,order['side'],now)
+            require(book.stamp>=order['created']-2,'Snapshot anterior')
+            receipt=levels(order,book)
+            db.execute('insert into receipts values(?,?)',(oid,json.dumps(receipt)))
+            if timeout:
+                db.execute("update orders set state='UNKNOWN' where id=?",(oid,))
+                event(db,'UNKNOWN',oid)
+                return 'UNKNOWN'
+            apply(db,oid)
+            return receipt[0]
+
+    def cancel(self,oid):
+        with self.tx() as db:
+            if db.execute("update orders set state='CANCELLED' where id=? and state in ('RESERVED','ACK')",(oid,)).rowcount:
+                event(db,'CANCELLED',oid)
+
+    def recover(self):
+        with self.tx() as db:
+            require(db.execute('pragma integrity_check').fetchone()[0]=='ok'
+                    and not db.execute('pragma foreign_key_check').fetchone(),'Banco inválido')
+            for r in db.execute("select id from orders where state='UNKNOWN'").fetchall():
+                apply(db,r[0])
+            # No external venue. Without a committed receipt no simulated fill exists.
+            db.execute("update orders set state='CANCELLED' where state in ('RESERVED','ACK')")
+            db.execute("update control set mode='PAUSE', epoch=epoch+1 where mode='RUN'")
+            event(db,'RECOVERY','Reconciliação local concluída')
