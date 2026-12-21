@@ -1,5 +1,7 @@
 # Intervalo 5m • Polymarket em prática
 
+**[Fase 4 · Pesquisa de previsão e capital](PHASE4.md)** · A carteira principal permanece fixa em US$ 1. O dimensionamento adaptativo opera apenas em carteiras de pesquisa isoladas. [Atualizar pelo Termux](ANDROID_INSTALL.md#fase-4) · [Evidências](TEST_REPORT.md).
+
 **[Fase 3.1 · Servidor Android](PHASE31.md)** · [Instalação e atualização com backup](ANDROID_INSTALL.md) · [Pesquisa quantitativa](PHASE3.md). HTTPS obrigatório, acesso privado por navegador e prática exclusiva com US$ 1.
 
 Simulador local para mercados de cinco minutos de BTC, ETH, SOL, XRP, DOGE, HYPE e BNB. Interface em português. Somente consultas públicas e execuções fictícias. O sistema inicia encerrado. Sem chaves, assinatura, resgate, Redis, modelo pago ou Martingale. Não há implementação de modo real nesta versão.

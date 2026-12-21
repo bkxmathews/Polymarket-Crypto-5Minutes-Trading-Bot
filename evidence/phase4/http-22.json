@@ -1,0 +1,678 @@
+{
+  "seconds": 105.607,
+  "cycles": 22,
+  "mean_cycle_s": 0.7622961831817023,
+  "max_cycle_s": 1.3986713779995625,
+  "integrity": "ok",
+  "samples": {
+    "bnb": 1,
+    "btc": 1,
+    "doge": 1,
+    "eth": 1,
+    "sol": 1,
+    "xrp": 1
+  },
+  "trials": 11,
+  "errors": {},
+  "shadow": [],
+  "metrics": {
+    "phase4": {
+      "model": "residual-logit-1",
+      "samples": 6,
+      "trained_predictions": 0,
+      "labeled_samples": 0,
+      "mean_acquisition_ms": 554.8333333333334,
+      "mean_decision_ms": 563.5,
+      "model_reasons": {
+        "Treino ou validação insuficiente": 6
+      },
+      "adaptive_decisions": {
+        "ABSTER": 6
+      },
+      "paired_scores": {},
+      "shadow": {
+        "v2_signal": {
+          "all": {
+            "orders": 0,
+            "states": {},
+            "filled": 0,
+            "closed": 0,
+            "fill_rate": null,
+            "realized_micro": 0,
+            "mean_net_micro": null,
+            "gross_gain_micro": 0,
+            "gross_loss_micro": 0,
+            "hold_ev_at_fill_micro": null,
+            "profit_factor": null,
+            "net_over_std": null,
+            "max_drawdown_micro": 0,
+            "fees_micro": 0,
+            "mean_fill_delay_ms": null,
+            "directional_accuracy": null,
+            "resolved": 0
+          }
+        },
+        "phase3_signal": {
+          "all": {
+            "orders": 0,
+            "states": {},
+            "filled": 0,
+            "closed": 0,
+            "fill_rate": null,
+            "realized_micro": 0,
+            "mean_net_micro": null,
+            "gross_gain_micro": 0,
+            "gross_loss_micro": 0,
+            "hold_ev_at_fill_micro": null,
+            "profit_factor": null,
+            "net_over_std": null,
+            "max_drawdown_micro": 0,
+            "fees_micro": 0,
+            "mean_fill_delay_ms": null,
+            "directional_accuracy": null,
+            "resolved": 0
+          }
+        },
+        "adaptive": {
+          "all": {
+            "orders": 0,
+            "states": {},
+            "filled": 0,
+            "closed": 0,
+            "fill_rate": null,
+            "realized_micro": 0,
+            "mean_net_micro": null,
+            "gross_gain_micro": 0,
+            "gross_loss_micro": 0,
+            "hold_ev_at_fill_micro": null,
+            "profit_factor": null,
+            "net_over_std": null,
+            "max_drawdown_micro": 0,
+            "fees_micro": 0,
+            "mean_fill_delay_ms": null,
+            "directional_accuracy": null,
+            "resolved": 0
+          }
+        }
+      },
+      "latest": {
+        "xrp": {
+          "at": 1797881128.050971,
+          "prediction": {
+            "train": 0,
+            "validation": 0,
+            "version": "residual-logit-1",
+            "ready": false,
+            "reason": "Treino ou validação insuficiente",
+            "predictions": {}
+          },
+          "signals": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "decisions": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "offers": {
+            "UP": {
+              "ask": "0.51",
+              "bid": "0.49",
+              "stamp": 1797881127.957,
+              "token": "720900929046871147133151145067883453062488856847336409383979763794849038336",
+              "cap": "0.53",
+              "depth": "142.10",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.532491",
+              "reason": "Treino ou validação insuficiente"
+            },
+            "DOWN": {
+              "ask": "0.52",
+              "bid": "0.49",
+              "stamp": 1797881127.97,
+              "token": "720900929046871147133151145067883453062488856847336409383979763794849038337",
+              "cap": "0.54",
+              "depth": "93.61",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.542484",
+              "reason": "Treino ou validação insuficiente"
+            }
+          },
+          "chart": {
+            "charts": {
+              "10": {
+                "bars": 1,
+                "last": [
+                  "0.565",
+                  "0.565",
+                  "0.565",
+                  "0.565"
+                ],
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              },
+              "30": {
+                "bars": 0,
+                "last": null,
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              }
+            },
+            "regime": "insuficiente",
+            "trade_count": 0,
+            "vwap": null,
+            "flow": null,
+            "volume": null,
+            "distance": null,
+            "spot": null,
+            "reference": null,
+            "source": "HTTP",
+            "latency_ms": {}
+          },
+          "errors": {}
+        },
+        "sol": {
+          "at": 1797881128.055254,
+          "prediction": {
+            "train": 0,
+            "validation": 0,
+            "version": "residual-logit-1",
+            "ready": false,
+            "reason": "Treino ou validação insuficiente",
+            "predictions": {}
+          },
+          "signals": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "decisions": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "offers": {
+            "UP": {
+              "ask": "0.51",
+              "bid": "0.5",
+              "stamp": 1797881127.938,
+              "token": "789772702368744315330808184234769980020763491968069723511986583952745824256",
+              "cap": "0.53",
+              "depth": "157.92",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.532491",
+              "reason": "Treino ou validação insuficiente"
+            },
+            "DOWN": {
+              "ask": "0.5",
+              "bid": "0.49",
+              "stamp": 1797881127.938,
+              "token": "789772702368744315330808184234769980020763491968069723511986583952745824257",
+              "cap": "0.52",
+              "depth": "76.2359",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.522496",
+              "reason": "Treino ou validação insuficiente"
+            }
+          },
+          "chart": {
+            "charts": {
+              "10": {
+                "bars": 1,
+                "last": [
+                  "0.62",
+                  "0.62",
+                  "0.615",
+                  "0.615"
+                ],
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              },
+              "30": {
+                "bars": 0,
+                "last": null,
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              }
+            },
+            "regime": "insuficiente",
+            "trade_count": 0,
+            "vwap": null,
+            "flow": null,
+            "volume": null,
+            "distance": null,
+            "spot": null,
+            "reference": null,
+            "source": "HTTP",
+            "latency_ms": {}
+          },
+          "errors": {}
+        },
+        "btc": {
+          "at": 1797881128.0567884,
+          "prediction": {
+            "train": 0,
+            "validation": 0,
+            "version": "residual-logit-1",
+            "ready": false,
+            "reason": "Treino ou validação insuficiente",
+            "predictions": {}
+          },
+          "signals": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "decisions": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "offers": {
+            "UP": {
+              "ask": "0.57",
+              "bid": "0.56",
+              "stamp": 1797881127.976,
+              "token": "702747541285025906059860041172473934753003432613894770933132285463238803456",
+              "cap": "0.59",
+              "depth": "4273.0722988",
+              "minimum": "5",
+              "fee": "0.05",
+              "break_even": "0.602095",
+              "reason": "Treino ou validação insuficiente"
+            },
+            "DOWN": {
+              "ask": "0.44",
+              "bid": "0.43",
+              "stamp": 1797881127.971,
+              "token": "702747541285025906059860041172473934753003432613894770933132285463238803457",
+              "cap": "0.46",
+              "depth": "2329.8322",
+              "minimum": "5",
+              "fee": "0.05",
+              "break_even": "0.472420",
+              "reason": "Treino ou validação insuficiente"
+            }
+          },
+          "chart": {
+            "charts": {
+              "10": {
+                "bars": 1,
+                "last": [
+                  "0.635",
+                  "0.635",
+                  "0.635",
+                  "0.635"
+                ],
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              },
+              "30": {
+                "bars": 0,
+                "last": null,
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              }
+            },
+            "regime": "insuficiente",
+            "trade_count": 0,
+            "vwap": null,
+            "flow": null,
+            "volume": null,
+            "distance": null,
+            "spot": null,
+            "reference": null,
+            "source": "HTTP",
+            "latency_ms": {}
+          },
+          "errors": {}
+        },
+        "doge": {
+          "at": 1797881128.0830667,
+          "prediction": {
+            "train": 0,
+            "validation": 0,
+            "version": "residual-logit-1",
+            "ready": false,
+            "reason": "Treino ou validação insuficiente",
+            "predictions": {}
+          },
+          "signals": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "decisions": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "offers": {
+            "UP": {
+              "ask": "0.49",
+              "bid": "0.46",
+              "stamp": 1797881127.988,
+              "token": "559127648450298287741583800552431688385593848997102588585889394867509919744",
+              "cap": "0.51",
+              "depth": "46.88",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.512499",
+              "reason": "Treino ou validação insuficiente"
+            },
+            "DOWN": {
+              "ask": "0.54",
+              "bid": "0.51",
+              "stamp": 1797881127.988,
+              "token": "559127648450298287741583800552431688385593848997102588585889394867509919745",
+              "cap": "0.56",
+              "depth": "37.81",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.562464",
+              "reason": "Treino ou validação insuficiente"
+            }
+          },
+          "chart": {
+            "charts": {
+              "10": {
+                "bars": 1,
+                "last": [
+                  "0.57",
+                  "0.57",
+                  "0.565",
+                  "0.565"
+                ],
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              },
+              "30": {
+                "bars": 0,
+                "last": null,
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              }
+            },
+            "regime": "insuficiente",
+            "trade_count": 0,
+            "vwap": null,
+            "flow": null,
+            "volume": null,
+            "distance": null,
+            "spot": null,
+            "reference": null,
+            "source": "HTTP",
+            "latency_ms": {}
+          },
+          "errors": {}
+        },
+        "eth": {
+          "at": 1797881128.0894585,
+          "prediction": {
+            "train": 0,
+            "validation": 0,
+            "version": "residual-logit-1",
+            "ready": false,
+            "reason": "Treino ou validação insuficiente",
+            "predictions": {}
+          },
+          "signals": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "decisions": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "offers": {
+            "UP": {
+              "ask": "0.57",
+              "bid": "0.56",
+              "stamp": 1797881127.994,
+              "token": "497291333346941324583941265710645613422505578838853807297532085745550884864",
+              "cap": "0.59",
+              "depth": "756.2188",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.592419",
+              "reason": "Treino ou validação insuficiente"
+            },
+            "DOWN": {
+              "ask": "0.44",
+              "bid": "0.43",
+              "stamp": 1797881128.005,
+              "token": "497291333346941324583941265710645613422505578838853807297532085745550884865",
+              "cap": "0.46",
+              "depth": "212.1766",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.462484",
+              "reason": "Treino ou validação insuficiente"
+            }
+          },
+          "chart": {
+            "charts": {
+              "10": {
+                "bars": 1,
+                "last": [
+                  "0.645",
+                  "0.645",
+                  "0.605",
+                  "0.605"
+                ],
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              },
+              "30": {
+                "bars": 0,
+                "last": null,
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              }
+            },
+            "regime": "insuficiente",
+            "trade_count": 0,
+            "vwap": null,
+            "flow": null,
+            "volume": null,
+            "distance": null,
+            "spot": null,
+            "reference": null,
+            "source": "HTTP",
+            "latency_ms": {}
+          },
+          "errors": {}
+        },
+        "bnb": {
+          "at": 1797881168.1795588,
+          "prediction": {
+            "train": 0,
+            "validation": 0,
+            "version": "residual-logit-1",
+            "ready": false,
+            "reason": "Treino ou validação insuficiente",
+            "predictions": {}
+          },
+          "signals": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "decisions": {
+            "v2_signal": "ABSTER",
+            "phase3_signal": "ABSTER",
+            "adaptive": "ABSTER"
+          },
+          "offers": {
+            "UP": {
+              "ask": "0.89",
+              "bid": "0.86",
+              "stamp": 1797881168.073,
+              "token": "708774739247629209633918272988504700516810832622146346685678644023055613952",
+              "cap": "0.65",
+              "depth": "0",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.652275",
+              "reason": "Preço acima do teto"
+            },
+            "DOWN": {
+              "ask": "0.14",
+              "bid": "0.11",
+              "stamp": 1797881168.073,
+              "token": "708774739247629209633918272988504700516810832622146346685678644023055613953",
+              "cap": "0.16",
+              "depth": "6.35",
+              "minimum": "5",
+              "fee": "0.01",
+              "break_even": "0.161344",
+              "reason": "Treino ou validação insuficiente"
+            }
+          },
+          "chart": {
+            "charts": {
+              "10": {
+                "bars": 1,
+                "last": [
+                  "0.85",
+                  "0.85",
+                  "0.85",
+                  "0.85"
+                ],
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              },
+              "30": {
+                "bars": 1,
+                "last": [
+                  "0.85",
+                  "0.85",
+                  "0.85",
+                  "0.85"
+                ],
+                "ema": null,
+                "rsi": null,
+                "atr": null
+              }
+            },
+            "regime": "insuficiente",
+            "trade_count": 0,
+            "vwap": null,
+            "flow": null,
+            "volume": null,
+            "distance": null,
+            "spot": null,
+            "reference": null,
+            "source": "HTTP",
+            "latency_ms": {}
+          },
+          "errors": {}
+        }
+      }
+    },
+    "version": "paired-mid-prequential-1",
+    "pnl_micro": 0,
+    "drawdown_micro": 0,
+    "max_drawdown_micro": 0,
+    "horizons": {
+      "0": {
+        "n": 0,
+        "ties": 0,
+        "accuracy": null,
+        "brier": null,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {},
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      },
+      "1": {
+        "n": 0,
+        "ties": 0,
+        "accuracy": null,
+        "brier": null,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {},
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      },
+      "2": {
+        "n": 0,
+        "ties": 0,
+        "accuracy": null,
+        "brier": null,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {},
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      }
+    },
+    "pending_markets": 6,
+    "orders": 0,
+    "filled": 0,
+    "fill_rate": null,
+    "rejected_or_cancelled": {},
+    "by_asset_and_price": {},
+    "recent_scans": 154,
+    "recent_mean_ms": 599.6168831168832,
+    "recent_vetoes": {
+      "Spread 0.06 > 0.04": 5,
+      "Spread 0.05 > 0.04": 11,
+      "Spread 0.09 > 0.04": 2,
+      "Spread 0.08 > 0.04": 1,
+      "Spread 0.1 > 0.04": 1,
+      "Spread 0.07 > 0.04": 2,
+      "Fora da janela · 8.1s · permitido de 10 a <280s": 2,
+      "Fora da janela · 8.0s · permitido de 10 a <280s": 3,
+      "Fora da janela · 3.2s · permitido de 10 a <280s": 4,
+      "Fora da janela · 3.1s · permitido de 10 a <280s": 1,
+      "UP · lado vazio · 0 compras / 14 vendas": 3,
+      "UP · lado vazio · 0 compras / 62 vendas": 1,
+      "UP · lado vazio · 0 compras / 10 vendas": 1,
+      "UP · lado vazio · 0 compras / 20 vendas": 1,
+      "UP · lado vazio · 0 compras / 117 vendas": 1,
+      "UP · lado vazio · 0 compras / 13 vendas": 1,
+      "UP · lado vazio · 0 compras / 137 vendas": 4,
+      "UP · lado vazio · 0 compras / 24 vendas": 2,
+      "UP · lado vazio · 0 compras / 16 vendas": 9,
+      "UP · lado vazio · 0 compras / 11 vendas": 2,
+      "Fora da janela · 293.1s · permitido de 10 a <280s": 1,
+      "UP · lado vazio · 0 compras / 95 vendas": 3,
+      "Fora da janela · 288.2s · permitido de 10 a <280s": 1,
+      "UP · lado vazio · 0 compras / 25 vendas": 2,
+      "UP · lado vazio · 0 compras / 97 vendas": 1,
+      "UP · lado vazio · 0 compras / 17 vendas": 1,
+      "UP · lado vazio · 0 compras / 9 vendas": 1
+    }
+  }
+}

@@ -1,5 +1,25 @@
 # Validação integrada V2
 
+## Fase 4 • pesquisa prospectiva
+
+Base 97b726b, Linux x86_64 e CPython 3.12.14. A suíte de referência antes das edições passou com 70 testes e 3 subtestes em 40,22 s. O [relatório técnico](PHASE4.md) detalha os filtros e a separação das carteiras.
+
+|Verificação|Resultado observado|
+|---|---|
+|python -m unittest tests.test_phase4|17 testes novos passaram|
+|python -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4|62 testes leves passaram em 13,390 s|
+|venv/bin/python -m pytest -q|87 testes e 3 subtestes passaram em 40,70 s e em nova execução em 41,57 s|
+|venv/bin/python tools/ws_replay.py|WebSocket em loopback com websockets 15.0.1. Desconexão forçada, reconexão, nova assinatura, evento e expiração passaram|
+|python tools/mobile_smoke.py com IP privado da máquina|Chromium 360 px com HTTPS. Abas, controles, emergência, reabertura e logout passaram. Três decisões novas durante o fechamento do navegador|
+|python -I -S tools/phase4_probe.py 74|[365,724 s, revisão intermediária](evidence/phase4/http-74.json). 28 amostras em sete ativos, 41 sondagens concluídas, média de processamento do ciclo 0,794 s e máximo 2,959 s|
+|python -I -S tools/phase4_probe.py 22|[105,607 s, integração final](evidence/phase4/http-22.json). 6 amostras em seis ativos, 11 sondagens concluídas, média de processamento do ciclo 0,762 s e máximo 1,399 s|
+
+Os ensaios HTTP usaram bancos novos independentes e consultas aos sete ativos. O ciclo tinha alvo de cinco segundos. As durações incluem as esperas, as médias de processamento as excluem. Nenhuma ordem de prática ou pesquisa foi enviada ao simulador nos dois ensaios. Integridade ok em ambos. Não houve evento LAB_VETO por erro interno. Os vetos normais dos livros e do mercado continuam registrados nos arquivos. A execução longa começou antes da integração do relatório comparativo, da correlação empírica e das verificações adicionais de controle. A segunda inclui phase4 em metrics e registrou zero previsões treinadas. Os tempos não medem a capacidade de um telefone. As execuções se sobrepuseram parcialmente.
+
+Os testes reproduzíveis usam dados sintéticos separados dos bancos de uso. Cobrem candles causais, ausência de dados, trades duplicados, rejeição de token e tempo incorretos, treino real de dois algoritmos em fixtures, expurgo temporal, margens, tamanho mínimo, exposição, correlação, trava de emergência, quatro tentativas concorrentes, expiração, retomada, compras e vendas parciais, veto de saída, liquidação, métricas, atualização por evento e reconexão. Um cenário treinou com 190 linhas sintéticas e confirmou uma reserva acima de US$ 1 apenas em lab_orders. Isso verifica funcionamento do código, sem demonstrar rentabilidade.
+
+Não foram testados em hardware Android o custo térmico, a autonomia ou o pacote opcional. Os hosts externos de streaming estavam bloqueados pelo proxy. A amostra pública não permite avaliar lucro, vantagem, calibração, qualidade dos preenchimentos ou desempenho de alta frequência.
+
 ## Fase 3.1 • servidor Android
 
 Linux Cloud x86_64 com Python 3.12.14, OpenSSL 3.5.7 e diretórios pessoais temporários. O banco físico do usuário não foi acessado. [Relatório e limites](PHASE31.md).

@@ -1,5 +1,7 @@
 # Linha de desenvolvimento V2
 
+**[Fase 4 · Pesquisa de previsão e capital](PHASE4.md)** · A carteira principal permanece fixa em US$ 1. O dimensionamento adaptativo opera apenas em carteiras de pesquisa isoladas. [Atualizar pelo Termux](ANDROID_INSTALL.md#fase-4) · [Evidências](TEST_REPORT.md).
+
 **[Fase 3.1 · Servidor Android](PHASE31.md)** · [Instalação e atualização com backup](ANDROID_INSTALL.md) · [Pesquisa quantitativa](PHASE3.md). HTTPS obrigatório, acesso privado por navegador e prática exclusiva com US$ 1.
 
 Partida em audit-complete, 03fea3a. A auditoria original permanece em audit/.

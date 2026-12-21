@@ -107,3 +107,35 @@ Não abra duas instâncias. Não execute o modo manual junto com o supervisionad
 4. Se não abrir, confira IP, relógio, certificado, isolamento de clientes, permissões de início automático e status no Termux. O supervisor espera a rede com novas tentativas até 60 s entre tentativas. Se o Android encerrou todo o Termux, inicie o serviço manualmente.
 
 Dependendo do fabricante, permita funcionamento em segundo plano e retire restrições de bateria do Termux e de Termux:Boot. Durante testes prolongados, termux-wake-lock pode reduzir suspensão de CPU. Libere com termux-wake-unlock. Monitore consumo, bateria e temperatura. Isso não impede o Android de encerrar processos ou restringir Wi-Fi. O servidor não oferece garantia 24/7.
+
+## Fase 4
+
+A versão 3.1 configurada continua com o mesmo certificado, senha, endereço HTTPS e script de boot. Pare o serviço com `cd ~/poly-practice && bash server.sh stop`. Faça o [backup e a atualização](#atualização-termux-com-backup). Depois execute
+
+```sh
+cd ~/poly-practice
+python -m unittest tests.test_phase4 && bash server.sh start
+bash server.sh status
+```
+
+Consulte /research na mesma sessão do navegador. Os novos dados estão em phase4. Pausar permite coletar sem criar novas compras. Iniciar permite as compras fictícias V2 e as comparações separadas do laboratório. Nenhuma carteira usa dinheiro real.
+
+### Medição opcional do aparelho
+
+Com o serviço parado, execute `python -I -S tools/phase4_probe.py 22` no diretório do projeto. Faz 22 ciclos com os sete ativos e um banco descartável. Verifique seconds, mean_cycle_s, max_cycle_s, errors, integrity e metrics.phase4.mean_decision_ms. Não estabelece meta de frequência. Observe a temperatura e o consumo de bateria. Depois reative o serviço com `bash server.sh start`.
+
+### WebSocket opcional e experimental
+
+Por padrão permanecem as consultas HTTP e não há pacote obrigatório novo. O conector opcional usa websockets 15.0.1. Os hosts públicos não puderam ser validados no Cloud. Use apenas para ensaio com o serviço parado. Se o pacote não puder ser instalado no seu Android, mantenha HTTP.
+
+```sh
+cd ~/poly-practice
+pkg install -y python-pip
+dest="$HOME/.poly-practice/stream"
+mkdir -p "$dest"
+WEBSOCKETS_NO_EXTENSIONS=1 python -m pip install --no-deps --target "$dest" websockets==15.0.1 &&
+touch "$dest/enabled" &&
+bash server.sh start
+```
+
+Sem o marcador enabled o motor não carrega o pacote opcional. Para voltar ao padrão, pare o serviço, renomeie o marcador com `mv ~/.poly-practice/stream/enabled ~/.poly-practice/stream/disabled` e execute `bash server.sh start`. Confira latest, chart.source, latency_ms e errors do relatório. Se disponível, o conector abre até dois canais e uma rotina de atualização por ativo. Comece com BTC. As restrições de rede, bateria e suspensão do Android continuam aplicáveis.
