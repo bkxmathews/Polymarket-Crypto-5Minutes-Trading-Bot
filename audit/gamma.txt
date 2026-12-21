@@ -1,0 +1,21 @@
+================================================================================
+TESTING GAMMA API FILTERING (BTC 5m)
+================================================================================
+
+1. Testing: Active BTC market slug btc-updown-5m-1797830700
+   Found 1 markets with slug filter
+   - btc-updown-5m-1797830700: Bitcoin Up or Down - December 21, 12:25AM-12:30AM ET
+
+2. Testing: Markets with crypto tag (744)
+   Found 0 crypto markets
+
+3. Testing: Time filter (next 30 minutes)
+   Found 50 markets expiring in next 30 min
+   BTC markets in this window: 3
+   - btc-updown-5m-1797830700: expires 2026-12-21T05:30:00Z
+   - btc-updown-5m-1797831000: expires 2026-12-21T05:35:00Z
+   - btc-updown-5m-1797831300: expires 2026-12-21T05:40:00Z
+
+4. Testing: Time filter + crypto tag
+   Found 0 crypto markets expiring in next 30 min
+   BTC markets: 0

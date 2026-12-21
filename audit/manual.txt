@@ -1,0 +1,16 @@
+CHECK core/ingestion/test_ingestion.py test_unified_adapter False
+CHECK core/ingestion/test_ingestion.py test_websocket_manager False
+CHECK core/ingestion/test_ingestion.py test_data_validator True
+CHECK core/ingestion/test_ingestion.py test_rate_limiter True
+CHECK core/nautilus_core/test_nautilus.py test_instruments True
+CHECK core/nautilus_core/test_nautilus.py test_event_dispatcher True
+CHECK core/nautilus_core/test_nautilus.py test_data_engine True
+CHECK core/strategy_brain/test_strategy.py test_signal_processors False
+CHECK core/strategy_brain/test_strategy.py test_fusion_engine True
+CHECK core/strategy_brain/test_strategy.py test_btc_strategy True
+CHECK execution/test_execution.py ModuleNotFoundError No module named 'py_clob_client'
+CHECK data_sources/test.py test_coinbase False
+CHECK data_sources/test.py test_binance False
+CHECK data_sources/test.py test_news_social False
+CHECK data_sources/test.py test_solana False
+CHECK test.py test_gamma_api ConnectError

@@ -1,0 +1,18 @@
+
+==================================== ERRORS ====================================
+_________________ ERROR collecting execution/test_execution.py _________________
+ImportError while importing test module '/tmp/lab/execution/test_execution.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+execution/test_execution.py:30: in <module>
+    from execution.polymarket_client import get_polymarket_client
+execution/polymarket_client.py:12: in <module>
+    from py_clob_client.client import ClobClient
+E   ModuleNotFoundError: No module named 'py_clob_client'
+=========================== short test summary info ============================
+ERROR execution/test_execution.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 1.10s

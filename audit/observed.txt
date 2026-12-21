@@ -1,0 +1,42 @@
+OBS redis_invalid_simulation False
+OBS before_fill (1500000000, 0)
+OBS after_reject True
+OBS restart_pending False
+OBS rejected_loss_pending_next (1, 1, Decimal('2'))
+OBS partial_unchanged Decimal('4')
+OBS after_denial True
+OBS missing_spot_pending None
+OBS flat_losses 1
+OBS unclosed 'UP'
+OBS inverted 'UP'
+OBS empty None
+OBS ladder [2, 4, 8, 16, 1, 2, 1]
+OBS cap16 Decimal('22')
+OBS negative_allowed True
+OBS separate [Decimal('2'), Decimal('1')]
+OBS parallel_same_key_calls 1
+OBS overwritten 1797831825
+OBS local_return True
+OBS fallback 'oldDown'
+OBS delayed_read_first_amount '8.00'
+OBS sync_failure False
+OBS inverted_cache 'Down'
+OBS stub test_risk_engine False
+OBS stub test_execution_engine True
+OBS stub test_polymarket_client False
+OBS adapter_patch '_patched_post_signed_order'
+OBS timeout_posts ['first', 'second']
+OBS first_adapter_amount 8.0
+OBS parallel_starts 2
+OBS practice_requires_keys True
+OBS panel (0, 0)
+OBS at_daily_limit True
+OBS past_daily_limit False
+OBS trend_paper [('LONG', 'WIN')]
+OBS paper_restart 0
+OBS multi_pending ['btc']
+OBS signal_UP 'UP'
+OBS signal_DOWN 'DOWN'
+OBS clob_open 'DOWN'
+OBS cap_continues (Decimal('1'), False, 1)
+OBS wrapped_positions []
