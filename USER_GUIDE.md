@@ -1,5 +1,7 @@
 # Guia de prática
 
+**[Fase 3](PHASE3.md)** · Compras V2 exclusivamente simuladas com orçamento fixo de US$ 1. Previsões em paralelo, saída antecipada experimental desligada por padrão. [Atualização Termux com backup](ANDROID_INSTALL.md#atualizar-para-a-fase-3) · [Métricas locais](http://127.0.0.1:8501/research).
+
 1. Abra o painel local. O estado inicial é Encerrado. O saldo inicial de US$ 100 é fictício. Não use a tela para inserir credenciais.
 2. Em Configurações, selecione ativos candidatos. Uma seleção permite consultar um ativo. A cada janela o contrato precisa ser validado. Se a consulta falhar, não há entrada no ativo. O parâmetro por ativo substitui o movimento mínimo global. Use valores decimais. Salve antes de iniciar.
 3. Iniciar permite consultar e simular. Pausar mantém leituras. Encerrar interrompe novas leituras de oportunidades. Em todos esses estados o processo acompanha posições anteriores. Fechar a aba não termina o processo. Ctrl+C no terminal termina o servidor. Após interrupção em execução, volta pausado.

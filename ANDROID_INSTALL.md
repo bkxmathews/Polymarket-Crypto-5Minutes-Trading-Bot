@@ -35,3 +35,31 @@ cd ~/poly-practice && git pull --ff-only origin bot-v2-development && bash start
 ```
 
 Reabra http://127.0.0.1:8501. O banco em ~/.poly-practice permanece no lugar. A revisão adiciona uma tabela de diagnósticos e um índice. Se o intervalo salvo for 8 s, pause e ajuste para 5 s no painel. Consulte [diagnóstico de cotações](ANDROID_DIAGNOSTICS.md). Não apague o banco e não substitua alterações locais à força caso o Git recuse a atualização.
+
+## Atualizar para a Fase 3
+
+A versão anterior passou no teste físico informado pelo usuário com Python 3.14.11, SQLite e túnel SSH. A Fase 3 usa apenas biblioteca padrão e precisa de nova validação física. No primeiro aparelho, pare o servidor com Ctrl+C. O bloco faz uma cópia SQLite privada antes da atualização e interrompe em caso de falha.
+
+```sh
+cd ~/poly-practice && (
+  set -e
+  umask 077
+  test "$(git branch --show-current)" = bot-v2-development
+  python - <<'PY'
+import sqlite3, pathlib, time
+p = pathlib.Path.home()/".poly-practice"/"practice.sqlite"
+if p.is_file():
+    b = p.with_name("backup-" + str(time.time_ns()) + ".sqlite")
+    with sqlite3.connect(p.as_uri()+"?mode=ro", uri=True) as src, sqlite3.connect(b) as dst:
+        src.backup(dst)
+        if dst.execute("pragma integrity_check").fetchone()[0] != "ok":
+            raise SystemExit("Backup inválido")
+    print(b)
+PY
+  git pull --ff-only origin bot-v2-development
+  python -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3
+  bash start.sh
+)
+```
+
+Mantenha o túnel atual e recarregue o navegador. Verifique histórico, saldo e modo. Se a configuração anterior tiver outra stake, pause e salve 1. Para apenas coletar, use Pausar. Para simular, use Iniciar. Mantenha a saída experimental desligada no primeiro teste. Veja [Fase 3](PHASE3.md). Não rode uma versão antiga sobre o banco atualizado com vendas.

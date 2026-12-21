@@ -1,0 +1,94 @@
+{
+  "seconds": 55.65,
+  "cycles": 12,
+  "stages": {
+    "1": 84,
+    "2": 84,
+    "3": 55,
+    "4": 55,
+    "5": 55,
+    "8": 55
+  },
+  "underlying": {
+    "VETO": 12,
+    "REFERÊNCIA": 1
+  },
+  "integrity": "ok",
+  "forecasts": {
+    "btc": 1,
+    "doge": 1,
+    "eth": 1,
+    "sol": 1,
+    "xrp": 1
+  },
+  "report": {
+    "version": "paired-mid-prequential-1",
+    "pnl_micro": 0,
+    "drawdown_micro": 0,
+    "max_drawdown_micro": 0,
+    "horizons": {
+      "0": {
+        "n": 0,
+        "ties": 0,
+        "accuracy": null,
+        "brier": null,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {},
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      },
+      "1": {
+        "n": 0,
+        "ties": 0,
+        "accuracy": null,
+        "brier": null,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {},
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      },
+      "2": {
+        "n": 0,
+        "ties": 0,
+        "accuracy": null,
+        "brier": null,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {},
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      }
+    },
+    "pending_markets": 5,
+    "orders": 0,
+    "filled": 0,
+    "fill_rate": null,
+    "rejected_or_cancelled": {},
+    "by_asset_and_price": {},
+    "recent_scans": 84,
+    "recent_mean_ms": 564.2261904761905,
+    "recent_vetoes": {
+      "Spread 0.07 > 0.04": 5,
+      "Spread 0.11 > 0.04": 2,
+      "Spread 0.05 > 0.04": 6,
+      "Spread 0.08 > 0.04": 2,
+      "Spread 0.09 > 0.04": 6,
+      "Spread 0.12 > 0.04": 2,
+      "Spread 0.16 > 0.04": 1,
+      "Spread 0.06 > 0.04": 2,
+      "Spread 0.10 > 0.04": 2,
+      "Spread 0.13 > 0.04": 1
+    }
+  }
+}

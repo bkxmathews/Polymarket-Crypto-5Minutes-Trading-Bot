@@ -1,0 +1,162 @@
+{
+  "seconds": 145.77,
+  "cycles": 30,
+  "stages": {
+    "1": 210,
+    "2": 159,
+    "3": 98,
+    "4": 98,
+    "5": 98,
+    "8": 98,
+    "6": 7,
+    "7": 1
+  },
+  "underlying": {
+    "VETO": 31,
+    "REFERÊNCIA": 2
+  },
+  "integrity": "ok",
+  "forecasts": {
+    "btc": 2,
+    "doge": 1,
+    "eth": 2,
+    "sol": 2,
+    "xrp": 2
+  },
+  "report": {
+    "version": "paired-mid-prequential-1",
+    "pnl_micro": 0,
+    "drawdown_micro": 0,
+    "max_drawdown_micro": 0,
+    "horizons": {
+      "0": {
+        "n": 0,
+        "ties": 0,
+        "accuracy": null,
+        "brier": null,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {},
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      },
+      "1": {
+        "n": 0,
+        "ties": 0,
+        "accuracy": null,
+        "brier": null,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {},
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      },
+      "2": {
+        "n": 1,
+        "ties": 0,
+        "accuracy": 1.0,
+        "brier": 0.042025,
+        "validated_n": 0,
+        "validated_brier": null,
+        "calibration": {
+          "2": {
+            "n": 1,
+            "p_mean": 0.205,
+            "up_rate": 0.0
+          }
+        },
+        "shadow_n": 0,
+        "shadow_accuracy": null,
+        "shadow_mean_ev_usd": null,
+        "legacy_n": 0,
+        "legacy_accuracy": null
+      }
+    },
+    "pending_markets": 8,
+    "orders": 1,
+    "filled": 1,
+    "fill_rate": 1.0,
+    "rejected_or_cancelled": {},
+    "by_asset_and_price": {
+      "eth": {
+        "fills": 1,
+        "closed": 0,
+        "profitable": 0,
+        "pnl_micro": 0,
+        "fees_micro": 8134
+      },
+      "price_1": {
+        "fills": 1,
+        "closed": 0,
+        "profitable": 0,
+        "pnl_micro": 0,
+        "fees_micro": 8134
+      },
+      "eth_1": {
+        "fills": 1,
+        "closed": 0,
+        "profitable": 0,
+        "pnl_micro": 0,
+        "fees_micro": 8134
+      }
+    },
+    "recent_scans": 210,
+    "recent_mean_ms": 640.2428571428571,
+    "recent_vetoes": {
+      "Spread 0.11 > 0.04": 4,
+      "Spread 0.12 > 0.04": 3,
+      "Spread 0.06 > 0.04": 3,
+      "Spread 0.08 > 0.04": 7,
+      "Spread 0.05 > 0.04": 8,
+      "Spread 0.07 > 0.04": 8,
+      "Spread 0.10 > 0.04": 2,
+      "Spread 0.46 > 0.04": 1,
+      "Spread 0.09 > 0.04": 3,
+      "Spread 0.13 > 0.04": 1,
+      "Fora da janela · 7.7s · permitido de 10 a <280s": 1,
+      "Fora da janela · 7.6s · permitido de 10 a <280s": 5,
+      "Spread 0.77 > 0.04": 1,
+      "Fora da janela · 2.4s · permitido de 10 a <280s": 3,
+      "Spread 0.16 > 0.04": 1,
+      "UP · lado vazio · 13 compras / 0 vendas": 7,
+      "UP · lado vazio · 0 compras / 11 vendas": 1,
+      "UP · lado vazio · 118 compras / 0 vendas": 1,
+      "UP · lado vazio · 0 compras / 26 vendas": 3,
+      "Fora da janela · 297.5s · permitido de 10 a <280s": 1,
+      "UP · lado vazio · 44 compras / 0 vendas": 1,
+      "UP · lado vazio · 0 compras / 12 vendas": 1,
+      "Fora da janela · 292.5s · permitido de 10 a <280s": 1,
+      "UP · lado vazio · 77 compras / 0 vendas": 1,
+      "UP · lado vazio · 16 compras / 0 vendas": 1,
+      "UP · lado vazio · 137 compras / 0 vendas": 1,
+      "UP · lado vazio · 0 compras / 29 vendas": 1,
+      "Fora da janela · 292.4s · permitido de 10 a <280s": 1,
+      "Fora da janela · 287.5s · permitido de 10 a <280s": 2,
+      "UP · lado vazio · 0 compras / 13 vendas": 2,
+      "Fora da janela · 287.4s · permitido de 10 a <280s": 2,
+      "UP · lado vazio · 15 compras / 0 vendas": 4,
+      "Fora da janela · 282.6s · permitido de 10 a <280s": 1,
+      "Fora da janela · 282.5s · permitido de 10 a <280s": 2,
+      "UP · lado vazio · 18 compras / 0 vendas": 2,
+      "UP · idade 17.31s fora de −1 a 8s · confira o relógio": 1,
+      "UP · lado vazio · 11 compras / 0 vendas": 2,
+      "UP · lado vazio · 99 compras / 0 vendas": 1,
+      "UP · lado vazio · 0 compras / 16 vendas": 2,
+      "UP · lado vazio · 17 compras / 0 vendas": 3,
+      "UP · idade 12.42s fora de −1 a 8s · confira o relógio": 1,
+      "UP · lado vazio · 12 compras / 0 vendas": 3,
+      "UP · lado vazio · 0 compras / 9 vendas": 5,
+      "UP · lado vazio · 0 compras / 15 vendas": 2,
+      "UP · lado vazio · 0 compras / 18 vendas": 1,
+      "Confirmação CLOB variou mais de um tick": 1,
+      "UP · lado vazio · 14 compras / 0 vendas": 2,
+      "UP · lado vazio · 0 compras / 10 vendas": 2
+    }
+  }
+}

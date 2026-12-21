@@ -1,5 +1,7 @@
 # Linha de desenvolvimento V2
 
+**[Fase 3](PHASE3.md)** · Compras V2 exclusivamente simuladas com orçamento fixo de US$ 1. Previsões em paralelo, saída antecipada experimental desligada por padrão. [Atualização Termux com backup](ANDROID_INSTALL.md#atualizar-para-a-fase-3) · [Métricas locais](http://127.0.0.1:8501/research).
+
 Partida em audit-complete, 03fea3a. A auditoria original permanece em audit/.
 
 - A/B — removidos executores reais, resgate, patches de envio e controlador Redis. Desassociado .env do índice da branch. Testes antigos adaptados ao executor assíncrono.

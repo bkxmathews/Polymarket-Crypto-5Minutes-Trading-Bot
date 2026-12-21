@@ -1,5 +1,7 @@
 # Validação integrada V2
 
+Veja os resultados da Fase 3 no final deste documento. As seções anteriores descrevem as versões de referência.
+
 Ambiente Linux Cloud, CPython 3.12.14. Nenhum teste com conta, assinatura, transação, POST financeiro ou fundo real. O POST da interface só envia controles para o servidor HTTP local.
 
 ## Suíte automatizada executada
@@ -44,3 +46,22 @@ Os intervalos acima medem tempo monotônico entre o início do primeiro ciclo e 
 ## Revisão após teste físico no Android
 
 No ambiente restaurado, a suíte geral passou com 49 testes e 3 subtestes em 27,97 s. Chromium em 360×780 também verificou a visualização de rejeição atual e histórica em banco descartável. A [investigação](ANDROID_DIAGNOSTICS.md) contém critérios, dados públicos e limites de reprodução em Linux. O feedback sobre Python 3.14.11 no aparelho corresponde à versão anterior.
+
+## Fase 3 • 21/12/2026 UTC
+
+Base f1a8172 antes das edições, 49 testes e 3 subtestes em 28,89 s. Linux Cloud x86_64, Python 3.12.14. Todos os bancos de teste foram descartáveis.
+
+|Execução|Evidência desta revisão|
+|---|---|
+|venv/bin/python -m pytest -q|64 testes e 3 subtestes passaram em 28,49 s|
+|python -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3|39 passaram em 1,666 s|
+|python tools/mobile_smoke.py|Chromium 360 px, abas, controles, nova opção persistida, /research, rejeições e emergência após recarregar passaram|
+|python tools/soak.py 15|127,65 s na revisão intermediária, sete ativos, pausa explícita de 8 s entre ciclos, nenhuma intenção, integridade ok|
+|python -I -S tools/phase3_probe.py 30|[145,77 s e 210 leituras](evidence/phase3/http-30.json), média 640,24 ms por ativo, uma compra simulada ETH com preenchimento ainda sem resolução. Nove mercados amostrados, um rótulo oficial, oito pendentes. Revisão anterior ao ajuste de manutenção e reconciliação.|
+|python -I -S tools/phase3_probe.py 12|[55,65 s e 84 leituras](evidence/phase3/http-12.json), média 564,23 ms por ativo, cinco mercados pendentes, zero ordens. Código final.|
+
+As últimas duas execuções usaram ciclo alvo de 5 s, sete ativos, HTTP público, integridade ok e bases separadas. Houve vetos por spread, tempo, lado vazio e confirmação de preço. As leituras incluem tentativas vetadas. A duração inclui os intervalos entre ciclos. Estatísticas calculadas em amostra mínima não estimam desempenho futuro. Nenhuma venda antecipada ocorreu nesses ensaios. As vendas foram reproduzidas em testes controlados com previsões e profundidade sintéticas.
+
+Os 15 casos novos em tests/test_phase3.py cobrem as duas observações do telefone, mínimo, custo e veto, cronologia, rótulos sem compra, aceleração, fontes históricas, migração, stake, execução pelo motor, saídas total e parcial, quatro concorrentes, bloqueios, reinício e corrupção de recibo. Durante o desenvolvimento os testes detectaram sintaxe SQL inválida em relatório e depois na manutenção, que acionou KILL. Ambos foram corrigidos e os testes repetidos. Uma fixture de reversão tinha pressão compradora e foi vetada corretamente. O teste foi ajustado para apresentar a pressão vendedora pretendida.
+
+Limites de acesso, regras de amostragem e fontes em [PHASE3.md](PHASE3.md). Sem ensaio local desta atualização em Termux 3.14.11, sem acesso ao banco físico, sem teste de WebSocket e sem execução financeira.

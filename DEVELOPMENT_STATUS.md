@@ -1,5 +1,7 @@
 # Estado de desenvolvimento • V2
 
+**[Fase 3](PHASE3.md)** · Compras V2 exclusivamente simuladas com orçamento fixo de US$ 1. Previsões em paralelo, saída antecipada experimental desligada por padrão. [Atualização Termux com backup](ANDROID_INSTALL.md#atualizar-para-a-fase-3) · [Métricas locais](http://127.0.0.1:8501/research). Próxima etapa sugerida para validação física é executar a suíte leve, conferir o saldo migrado e coletar previsões fora da amostra. Documentação de mínimos e WebSocket continuam pendentes.
+
 **Prática integrada, validação local inicial concluída. Produção indisponível.** Base audit-complete em 03fea3a7a656b78abbae23590d7aee9f2b90dab3. Branch bot-v2-development. Sem merge. A auditoria pertence ao commit anterior. Implementação e testes estão registrados em [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md) e [TEST_REPORT.md](TEST_REPORT.md).
 
 |Fase|Estado verificável|
