@@ -34,8 +34,15 @@ assert not ({'web3','py_clob_client_v2','py_clob_client','redis','dotenv','nauti
         )
 
     def test_lock_server_and_cross_origin(self):
+        import secrets
+        from practice.access import provision
+        from tests.test_server import Browser
+
+        pw = secrets.token_urlsafe(24)
+        ca = provision(self.root, pw)
         server = start_server(self.root, 0)
-        address = "http://127.0.0.1:" + str(server.server_port)
+        browser = Browser(ca, server.server_port)
+        address = "https://127.0.0.1:" + str(server.server_port)
 
         def cleanup():
             server.done.set()
@@ -49,9 +56,14 @@ assert not ({'web3','py_clob_client_v2','py_clob_client','redis','dotenv','nauti
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with self.assertRaises(RuntimeError):
             start_server(self.root, 0)
-        with urlopen(address, timeout=3) as r:
+        with urlopen(address, timeout=3, context=browser.ctx) as r:
             self.assertIn(b"Intervalo", r.read())
-        with urlopen(address + "/state", timeout=3) as r:
+        self.assertEqual(browser.login(pw)[0], 303)
+        with urlopen(
+            Request(address + "/state", headers={"Cookie": browser.cookie}),
+            timeout=3,
+            context=browser.ctx,
+        ) as r:
             self.assertEqual(json.load(r)["mode"], "STOP")
         with self.assertRaises(HTTPError) as caught:
             urlopen(
@@ -61,9 +73,12 @@ assert not ({'web3','py_clob_client_v2','py_clob_client','redis','dotenv','nauti
                     headers={
                         "Content-Type": "application/json",
                         "Origin": "http://attacker.invalid",
+                        "Cookie": browser.cookie,
+                        "X-CSRF-Token": browser.csrf,
                     },
                 ),
                 timeout=2,
+                context=browser.ctx,
             )
         self.assertEqual(caught.exception.code, 403)
 

@@ -275,6 +275,7 @@ class Ledger:
                 and not db.execute("pragma foreign_key_check").fetchone(),
                 "Banco inválido",
             )
+            before = db.execute("select mode from control").fetchone()[0]
             for r in db.execute(
                 "select id from orders where state='UNKNOWN'"
             ).fetchall():
@@ -296,4 +297,5 @@ class Ledger:
             from .exits import reconcile
 
             reconcile(db)
-            event(db, "RECOVERY", "Reconciliação local concluída")
+            after = db.execute("select mode from control").fetchone()[0]
+            event(db, "RECOVERY", f"Reconciliação local concluída · {before} → {after}")

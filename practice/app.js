@@ -95,9 +95,12 @@ function draw(){
  if(tab===5)h='<h2>Eventos e decisões</h2>'+[...d.events,...d.decisions].sort((a,b)=>b.at-a.at).map(r=>'<div class="line"><small>'+time(r.at)+'</small> <b>'+esc(r.kind||r.asset)+'</b> '+esc(r.detail||JSON.parse(r.data).reason)+(r.data?'<p class="sub">'+quoteInfo(JSON.parse(r.data))+'</p>':'')+'</div>').join('')
  $('screen').innerHTML=h
 }
+$('logout').onclick=()=>send('LOGOUT')
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 async function send(action,settings){
  try{
- const r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,settings})})
+ const r=await fetch(action==='LOGOUT'?'/logout':'/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':data.csrf},body:JSON.stringify({action,settings})})
+ if(r.status===401||(r.ok&&action==='LOGOUT'))return location.replace('/')
  const j=await r.json()
  if(!r.ok)throw Error(j.error||'Ação recusada')
  $('alert').textContent=action==='SAVE'?'Preferências salvas.':''
@@ -108,6 +111,7 @@ async function send(action,settings){
 async function refresh(){
  try{
  const r=await fetch('/state',{cache:'no-store'})
+ if(r.status===401)return location.replace('/')
  if(!r.ok)throw Error()
  data=await r.json()
  draw()

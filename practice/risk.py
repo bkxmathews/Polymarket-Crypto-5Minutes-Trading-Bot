@@ -76,9 +76,10 @@ def control(db):
     return r["mode"], config(json.loads(r["config"]), stored=True), r["epoch"]
 
 
-def command(store, action, settings=None):
+def command(store, action, settings=None, *, origin="Processo local"):
     with store.tx() as db:
         mode, c, epoch = control(db)
+        mode_before = mode
         require(
             action in ("RUN", "STOP", "KILL", "PAUSE", "RESET", "SAVE"),
             "Comando inválido",
@@ -105,7 +106,7 @@ def command(store, action, settings=None):
             "update control set mode=?,config=?,epoch=?",
             (mode, json.dumps(c), epoch + 1),
         )
-        event(db, action, "Controle de prática")
+        event(db, action, f"{origin} · anterior {mode_before} · versão {epoch + 1}")
 
 
 def account(db, now):

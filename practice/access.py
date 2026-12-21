@@ -1,0 +1,217 @@
+"""Local provisioning and durable, revocable browser sessions."""
+
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+import secrets
+import sqlite3
+import ssl
+import subprocess
+import tempfile
+import time
+from contextlib import closing, contextmanager
+from http.cookies import SimpleCookie
+from .market import require
+
+LAN = tuple(
+    ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+TTL = 7 * 86400
+COOKIE = "__Host-practice"
+ROUNDS = 600000
+
+
+def private(ip):
+    address = ipaddress.IPv4Address(ip)
+    return any(address in net for net in LAN)
+
+
+def host(ip):
+    require(ip == "127.0.0.1" or private(ip), "Escolha um IPv4 privado da rede local")
+    return ip
+
+
+def digest(password, salt):
+    return hashlib.pbkdf2_hmac(
+        "sha256", password.encode(), bytes.fromhex(salt), ROUNDS
+    ).hex()
+
+
+def provision(root, password, address="127.0.0.1"):
+    """One-use issuer. Retain only the public CA and the server's own key."""
+    host(address)
+    require(
+        14 <= len(password) <= 128 and not password.isspace(), "Use 14 a 128 caracteres"
+    )
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    profile = secrets.token_hex(12)
+    folder = root / profile
+    folder.mkdir(mode=0o700)
+
+    def openssl(*args):
+        subprocess.run(
+            ["openssl", *args],
+            cwd=folder,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        issuer = os.path.join(temp, "issuer.key")
+        openssl(
+            "req",
+            "-new",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-days",
+            "370",
+            "-keyout",
+            issuer,
+            "-out",
+            "practice-ca.crt",
+            "-subj",
+            "/CN=Practice " + profile,
+            "-addext",
+            "basicConstraints=critical,CA:TRUE,pathlen:0",
+            "-addext",
+            "keyUsage=critical,keyCertSign,cRLSign",
+        )
+        csr = os.path.join(temp, "req")
+        openssl(
+            "req",
+            "-new",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-keyout",
+            "server.key",
+            "-subj",
+            "/CN=" + address,
+            "-out",
+            csr,
+        )
+        ext = os.path.join(temp, "ext")
+        with open(ext, "w") as f:
+            f.write(
+                "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:"
+                + address
+                + "\n"
+            )
+        openssl(
+            "x509",
+            "-req",
+            "-in",
+            csr,
+            "-CA",
+            "practice-ca.crt",
+            "-CAkey",
+            issuer,
+            "-set_serial",
+            "0x" + secrets.token_hex(16),
+            "-days",
+            "365",
+            "-extfile",
+            ext,
+            "-out",
+            "server.crt",
+        )
+        openssl(
+            "verify", "-CAfile", "practice-ca.crt", "-verify_ip", address, "server.crt"
+        )
+    salt = secrets.token_hex(16)
+    path = folder / "access.tmp"
+    path.write_text(
+        json.dumps(
+            dict(
+                address=address,
+                profile=profile,
+                salt=salt,
+                verifier=digest(password, salt),
+            )
+        )
+    )
+    path.replace(root / "access.json")
+    return folder / "practice-ca.crt"
+
+
+class Access:
+    def __init__(self, root):
+        path = root / "access.json"
+        require(path.is_file(), "Configure primeiro com bash server.sh setup")
+        self.config = json.loads(path.read_text())
+        self.address = host(self.config["address"])
+        folder = root / self.config["profile"]
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.tls.load_cert_chain(folder / "server.crt", folder / "server.key")
+        self.path = folder / "access.sqlite"
+        with self.tx() as db:
+            db.execute(
+                "create table if not exists sessions(hash text primary key,tag text,created real,expires real)"
+            )
+            db.execute("create table if not exists attempts(ip text,at real)")
+
+    @contextmanager
+    def tx(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            yield db
+
+    def login(self, ip, password):
+        require(isinstance(password, str) and len(password) <= 128, "Entrada inválida")
+        with self.tx() as db:
+            # Serialize attempts across request threads, including successful logins.
+            db.execute("begin immediate")
+            now = time.time()
+            db.execute("delete from attempts where at<=?", (now - 900,))
+            count, own = db.execute(
+                "select count(*),coalesce(sum(ip=?),0) from attempts", (ip,)
+            ).fetchone()
+            if count >= 20 or own >= 5:
+                return 429, None
+            if not hmac.compare_digest(
+                digest(password, self.config["salt"]), self.config["verifier"]
+            ):
+                db.execute("insert into attempts values(?,?)", (ip, now))
+                return 401, None
+            db.execute("delete from attempts where ip=?", (ip,))
+            db.execute("delete from sessions where expires<=?", (now,))
+            token = secrets.token_urlsafe(32)
+            db.execute(
+                "insert into sessions values(?,?,?,?)",
+                (token_hash(token), secrets.token_hex(6), now, now + TTL),
+            )
+            return 200, token
+
+    def session(self, raw):
+        jar = SimpleCookie()
+        jar.load(raw)
+        if COOKIE not in jar:
+            return None
+        token = jar[COOKIE].value
+        key = token_hash(token)
+        now = time.time()
+        with self.tx() as db:
+            row = db.execute(
+                "select tag from sessions where hash=? and created<=? and expires>?",
+                (key, now, now),
+            ).fetchone()
+        if row:
+            return key, row[0], hashlib.sha256(("csrf/" + token).encode()).hexdigest()
+
+    def revoke(self, key):
+        with self.tx() as db:
+            db.execute("delete from sessions where hash=?", (key,))
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
