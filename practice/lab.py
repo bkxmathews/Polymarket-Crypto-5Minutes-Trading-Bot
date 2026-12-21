@@ -1,0 +1,257 @@
+"""Event consumer for shadow research. Isolated from the practice execution path."""
+
+import threading
+import time
+
+from . import paper, capital, learning, charts, stream, underlying
+from .market import book, require
+from .risk import control
+from .strategy import audit
+
+
+class Lab:
+    def __init__(self, store):
+        self.store = store
+        self.models = {}
+        self.series = {}
+        self.tapes = {}
+        self.connect = stream.optional_connector()
+
+    def cancel_streams(self, assets=()):
+        for asset in list(self.tapes):
+            if asset not in assets:
+                self.tapes.pop(asset).closed.set()
+
+    def feed(self, m):
+        tape = self.tapes.get(m.asset)
+        if not tape or tape.m != m:
+            if tape:
+                tape.closed.set()
+            tape = self.tapes[m.asset] = stream.Tape(m)
+            if self.connect:
+                for channel in ("market", "spot"):
+                    threading.Thread(
+                        target=tape.run, args=(self.connect, channel), daemon=True
+                    ).start()
+                threading.Thread(target=self.refresh, args=(tape,), daemon=True).start()
+        return tape
+
+    def refresh(self, tape):
+        """Coalesce notifications. Re-read both HTTP books, never patch stale levels."""
+        m = tape.m
+        try:
+            reference = underlying.live_reference(m)
+            with tape.lock:
+                tape.reference = (reference, time.time())
+        except Exception as exc:
+            with tape.lock:
+                tape.errors["reference"] = type(exc).__name__
+        while not tape.closed.is_set() and time.time() < m.start + 280:
+            if not tape.wake.wait(1):
+                continue
+            tape.wake.clear()
+            try:
+                with self.store.tx(False) as db:
+                    mode, c, epoch = control(db)
+                    needed = db.execute(
+                        """select 1 from lab_orders where cid=? and (state='PENDING'
+                      or (exit_plan is not null and sale_receipt is null and sold=0))""",
+                        (m.cid,),
+                    ).fetchone()
+                    probe = db.execute(
+                        "select 1 from lab_trials where cid=? and observed is null",
+                        (m.cid,),
+                    ).fetchone()
+                if (needed and mode == "RUN") or (probe and mode in ("RUN", "PAUSE")):
+                    books = {s: book(m, s) for s in ("UP", "DOWN")}
+                    with self.store.tx() as db:
+                        if not tape.closed.is_set() and control(db) == (mode, c, epoch):
+                            paper.advance(db, m, books, c, epoch, time.time())
+            except Exception as exc:
+                with tape.lock:
+                    tape.errors["refresh"] = type(exc).__name__
+            tape.closed.wait(1)
+
+    def process(
+        self,
+        m,
+        up,
+        down,
+        now,
+        settings,
+        epoch,
+        feat,
+        baseline,
+        v2,
+        f3,
+        recorded,
+        volume,
+        reference,
+        latency,
+        confirmed,
+    ):
+        audit(m, up, down, now, settings)
+        a = m.asset
+        h = baseline["horizon"]
+        key = (m.cid, h)
+        books = {"UP": up, "DOWN": down}
+        prev, series = self.series.get(a, (None, []))
+        if prev != (m.cid, epoch) or (
+            series and now - series[-1][0] > max(20, 2 * settings["interval"])
+        ):
+            series = []
+        if series and now <= series[-1][0]:
+            return
+        series.append((now, up.mid))
+        self.series[a] = ((m.cid, epoch), series)
+        tape = self.feed(m).snapshot(now, reference)
+        chart = charts.analyze(series, now, feat, tape)
+        prior = baseline["prior"]
+        x = learning.vector(feat, chart, prior)
+        cached, model = self.models.get(a, (None, None))
+        if cached != key:
+            with self.store.tx(False) as db:
+                past, val = learning.history(db, m, h, now)
+            model = learning.fit(past, val)
+            self.models[a] = (key, model)
+        p = learning.predict(model, x, prior)
+        data = dict(
+            prediction=p,
+            chart=chart,
+            volume_gamma=volume,
+            features=feat,
+            phase3=baseline["up"],
+            prior=prior,
+            latency_ms=latency,
+            errors=tape.get("errors", {}),
+            signals=dict(v2_signal=v2, phase3_signal=f3, adaptive="ABSTER"),
+            arb=capital.pair_cost(m, up, down, settings),
+            offers={},
+            decisions={},
+        )
+        with self.store.tx() as db:
+            mode, c, current = control(db)
+            if current != epoch or c != settings or mode not in ("RUN", "PAUSE"):
+                return
+            clock = time.time()
+            require(0 <= clock - now <= 3, "Análise tardia")
+            audit(m, up, down, clock, c)
+            data["mode"] = mode
+            latency += round(1000 * (clock - now))
+            data["decision_ms"] = latency
+            if confirmed:
+                paper.advance(db, m, books, c, epoch, clock)
+                if mode == "RUN":
+                    data["position"] = paper.monitor(
+                        db, m, books, p, feat, c, epoch, clock
+                    )
+            if not recorded:
+                return
+            paper.probes(db, m, h, books, c, clock)
+            account = capital.balance(db, "adaptive", clock)
+            account["correlations"] = capital.correlations(
+                db, a, account["assets"], now
+            )
+            data["risk"] = account
+            for side, b in books.items():
+                cap, depth = capital.quote(b, c)
+                cost = cap + m.fee * cap * (1 - cap)
+                o = data["offers"][side] = dict(
+                    ask=b.asks[0][0],
+                    bid=b.bids[0][0],
+                    stamp=b.stamp,
+                    token=b.token,
+                    cap=cap,
+                    depth=depth,
+                    minimum=b.minimum,
+                    fee=m.fee,
+                    break_even=cost,
+                    reason=p["reason"],
+                )
+                if not p["ready"] or cap < b.asks[0][0]:
+                    if cap < b.asks[0][0]:
+                        o["reason"] = "Preço acima do teto"
+                    continue
+                lower = p["low"] if side == "UP" else 1 - p["high"]
+                capacities = capital.fill_history(
+                    db, a, side, int(b.asks[0][0] * 10), now
+                )
+                result = capital.size(
+                    account,
+                    c,
+                    a,
+                    cap,
+                    m.fee,
+                    lower,
+                    p["high"] - p["low"],
+                    feat["rms"],
+                    depth,
+                    latency,
+                    capacities,
+                )
+                o.update(
+                    size=result,
+                    ev_share=p[side.lower()] - cost,
+                    reason=result["reason"],
+                )
+                if result["amount"] and feat["remaining"] <= 32:
+                    o["reason"] = "Janela insuficiente"
+                if (
+                    result["amount"]
+                    and feat["observations"] >= 4
+                    and feat["remaining"] > 32
+                ):
+                    require(
+                        data["signals"]["adaptive"] == "ABSTER",
+                        "Oportunidades conflitantes",
+                    )
+                    data["signals"]["adaptive"] = side
+                    o["weighted_edge"] = result["fill_lower"] * o["ev_share"]
+            for strategy, side in data["signals"].items():
+                if side == "ABSTER":
+                    answer = "ABSTER"
+                elif mode != "RUN" or not confirmed or latency > 2000:
+                    answer = "Pausa, confirmação ou latência"
+                else:
+                    offer = data["offers"][side]
+                    amount = (
+                        offer["size"]["amount"]
+                        if strategy == "adaptive"
+                        else paper.UNIT
+                    )
+                    answer = paper.propose(
+                        db,
+                        m,
+                        books,
+                        c,
+                        epoch,
+                        clock,
+                        strategy,
+                        side,
+                        amount,
+                        dict(
+                            prediction=p,
+                            size=offer.get("size"),
+                            arm=strategy,
+                            features=feat,
+                            quote=offer,
+                            horizon=h,
+                            phase3=baseline["up"],
+                            reason="Sinal " + strategy,
+                        ),
+                    )
+                data["decisions"][strategy] = answer
+            db.execute(
+                "insert into lab_samples values(?,?,?,?,?,?,?,?,?)",
+                (
+                    m.cid,
+                    a,
+                    m.start,
+                    h,
+                    learning.VERSION,
+                    now,
+                    paper.dump(x),
+                    str(prior),
+                    paper.dump(data),
+                ),
+            )

@@ -297,5 +297,8 @@ class Ledger:
             from .exits import reconcile
 
             reconcile(db)
+            from .paper import interrupt
+
+            interrupt(db, "Recuperação sem repetir intenções")
             after = db.execute("select mode from control").fetchone()[0]
             event(db, "RECOVERY", f"Reconciliação local concluída · {before} → {after}")

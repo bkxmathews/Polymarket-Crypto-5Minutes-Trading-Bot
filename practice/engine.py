@@ -92,6 +92,9 @@ def confirm_pair(m, up, down, c, data):
 
 class Engine:
     def __init__(self, store):
+        from .lab import Lab
+
+        self.lab = Lab(store)
         self.store = store
         self.session = uuid.uuid4().hex
         self.history = {}
@@ -124,6 +127,7 @@ class Engine:
             epoch=epoch,
         )
         oid = None
+        sample = None
         clock = time.monotonic()
         if a in self.last_scan:
             data["period"] = round(clock - self.last_scan[a], 3)
@@ -223,6 +227,24 @@ class Engine:
                     if recorded
                     else ("AQUECIMENTO" if feat["observations"] < 4 else "JÁ AMOSTRADA")
                 )
+            sample = (
+                m,
+                up,
+                down,
+                now,
+                c,
+                epoch,
+                feat,
+                p,
+                info["signal"],
+                shadow,
+                recorded,
+                raw.get("volumeNum"),
+                raw.get("eventMetadata", {}).get("priceToBeat")
+                if isinstance(raw.get("eventMetadata"), dict)
+                else None,
+                round((time.monotonic() - clock) * 1000),
+            )
             if pos and mode == "RUN":
                 original = up if pos["side"] == "UP" else down
                 with stage(
@@ -333,6 +355,14 @@ class Engine:
             # Never append invalid quotes. Valid observations age out naturally.
         data["ms"] = round((time.monotonic() - clock) * 1000)
         self.save(a, data)
+        if sample:
+            try:
+                self.lab.process(
+                    *sample, not needs_confirmation or bool(data.get("confirmed"))
+                )
+            except Exception as exc:
+                with self.store.tx() as db:
+                    event(db, "LAB_VETO", a + " " + reason(exc))
 
     def resolve(self, oid):
         try:
@@ -410,6 +440,7 @@ class Engine:
                         labels.append(decode(r))
                     if len(labels) >= 4:
                         break
+        self.lab.cancel_streams(c["assets"] if mode in ("RUN", "PAUSE") else ())
         with ThreadPoolExecutor(12) as pool:
             tasks = []
             for oid in due[:8]:
@@ -431,6 +462,9 @@ class Engine:
                 task.result()
         with self.store.tx() as db:
             # Retain financial history and signal evidence, bound periodic telemetry.
+            from .paper import sweep
+
+            sweep(db, time.time())
             if now >= self.maintenance:
                 self.maintenance = now + 300
                 db.execute("""delete from decisions where id<(select max(id)-50000 from decisions)
@@ -442,6 +476,12 @@ class Engine:
         return c["interval"] if mode in ("RUN", "PAUSE") else 2
 
     def loop(self, wake, done):
+        try:
+            self._loop(wake, done)
+        finally:
+            self.lab.cancel_streams()
+
+    def _loop(self, wake, done):
         while not done.is_set():
             try:
                 t0 = time.monotonic()
@@ -450,6 +490,9 @@ class Engine:
             except Exception as e:
                 with self.store.tx() as db:
                     db.execute("update control set mode='KILL',epoch=epoch+1")
+                    from .paper import interrupt
+
+                    interrupt(db, "Falha do motor")
                     event(db, "FAIL_SAFE", reason(e))
                 return
             wake.wait(delay)

@@ -98,6 +98,9 @@ def command(store, action, settings=None, *, origin="Processo local"):
                     "Salve a stake fixa de US$ 1 antes de iniciar",
                 )
             mode = action
+        from .paper import interrupt
+
+        interrupt(db, "Controle · " + action)
         if mode != "RUN":
             db.execute(
                 "update orders set state='CANCELLED' where state in ('RESERVED','ACK')"
