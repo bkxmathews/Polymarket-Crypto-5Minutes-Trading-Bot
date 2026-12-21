@@ -86,3 +86,23 @@ class LedgerTest(unittest.TestCase):
         with ThreadPoolExecutor(2) as p:
             self.assertEqual(sum(p.map(send,['btc','eth'])),1)
         self.assertEqual(self.balance()['exposure'],UNIT)
+
+    def test_official_only(self):
+        from practice.settlement import settle,stats
+        o=self.order()
+        self.s.match(o,depth(size=1),350)
+        r=dict(market_slug=m.slug,condition_id=m.cid,closed=False,outcomePrices=[1,0],tokens=[
+            dict(outcome='Down',token_id='22',winner=True),dict(outcome='Up',token_id='11',winner=False)])
+        fetch=lambda url:r
+        self.assertFalse(settle(self.s,o,605,fetch))
+        r['closed']=True
+        self.assertTrue(settle(self.s,o,605,fetch))
+        self.assertFalse(settle(self.s,o,605,fetch))
+        self.s.recover()
+        self.assertEqual(self.balance()['loss'],512500)
+        with self.s.tx(False) as db:
+            self.assertEqual(stats(db)[0]['wins'],0)
+        command(self.s,'SAVE',dict(daily='1'))
+        command(self.s,'RUN')
+        with self.assertRaisesRegex(ValueError,'diário'):
+            self.s.reserve(replace(self.i,market=replace(m,start=600,cid='next'),created=610,epoch=4),610)
