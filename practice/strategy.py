@@ -40,4 +40,4 @@ def analyze(m,up,down,history,now,c,epoch):
     info['breakeven']=cap+m.fee*cap*(1-cap)
     if price>cap or sum(p*q for p,q in b.asks if p<=cap)<D(str(c['stake']))/4:
         return None,dict(info,reason='Preço ou profundidade insuficiente')
-    return Intent(m,side,b.token(side),money(c['stake']),cap,now,epoch),dict(info,signal=side,reason='Momentum e pressão alinhados')
+    return Intent(m,side,m.token(side),money(c['stake']),cap,now,epoch),dict(info,signal=side,reason='Momentum e pressão alinhados')
