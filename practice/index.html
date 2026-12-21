@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Intervalo · Prática 5m</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#edf3fa;font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1040px;margin:auto;padding:16px 16px 72px}
+header,.row,nav,.actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+h1,h2,p,h3{margin:0}h1{font-size:24px;letter-spacing:-1px}h2{font-size:19px;margin:20px 0 10px}
+h3{font-size:16px}small,.sub,label{color:#adc0d6;font-size:13px}b{color:#63edd1}
+.badge{color:#62eed2;background:#0b3736;padding:5px 10px;border-radius:7px;font-size:12px;font-weight:700;letter-spacing:1px}
+button,input{font:inherit;min-height:45px;border:1px solid #33465f;border-radius:10px;background:#1e2e46;color:inherit;padding:8px 13px}
+button{font-weight:600;cursor:pointer}button:disabled{opacity:.48;cursor:default}button.primary,nav button.active{color:#062728;background:#62eed2;border-color:transparent}
+.danger{color:#ffb2aa;background:#441f2c;border-color:#7b3140}
+nav{flex-wrap:nowrap;overflow:auto;padding:12px 0;position:sticky;top:0;background:#0b1220;z-index:1}
+nav button{background:none;border:none;color:#bacadd;font-size:14px}
+.grid,.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:10px}
+.grid{grid-template-columns:repeat(auto-fit,minmax(min(46%,190px),1fr))}
+.card,form{border:1px solid #263852;border-radius:15px;background:#131f32;padding:15px;overflow-wrap:anywhere}
+.value{font-size:clamp(19px,4vw,27px);font-weight:650;letter-spacing:-.5px}
+.actions{margin:14px 0}.actions button{flex:1}
+label{display:block}input{width:100%;display:block;margin:5px 0;color:white;background:#0d1728}
+input[type=checkbox]{width:19px;min-height:22px;accent-color:#62eed2}
+#assets label{display:flex;gap:6px;align-items:center;padding:7px}
+#alert{color:#ffb2aa;font-weight:600}#status{margin:10px 0}
+article+article{margin-top:9px}.line{padding:10px 0;border-bottom:1px solid #283951;overflow-wrap:anywhere}
+svg{width:100%;height:110px}summary{cursor:pointer;padding:8px 0}
+@media(max-width:480px){main{padding:12px}header button{font-size:13px}.card{padding:12px}h1{font-size:21px}.actions button{padding:8px}}
+</style></head><body><main>
+<header><div><h1>Intervalo <b>5m</b></h1><small>Polymarket · UP / DOWN</small></div><button class="danger" id="kill">Parada de emergência</button></header>
+<div class="row" id="status"><span class="badge">PRÁTICA</span><strong id="mode">Conectando…</strong><small>Real bloqueado</small></div>
+<p role="alert" id="alert"></p>
+<nav id="tabs"></nav>
+<div id="screen"></div>
+<form id="form" hidden>
+<h3>Mercados monitorados</h3><div class="actions" id="assets"></div>
+<h3>Risco e execução</h3><p class="sub">Valores em US$ simulados. Preço, spread e movimento por cota entre 0 e 1.</p>
+<div class="grid" id="fields"></div>
+<details><summary>Movimento mínimo por ativo</summary><div class="grid" id="custom"></div></details>
+<button class="primary">Salvar parâmetros</button> <small>Pause para editar</small>
+</form>
+<p class="sub" style="margin-top:24px">Saldo inicial fictício de US$ 100 · Sem assinatura de ordens · Martingale desligada</p>
+</main><script src="/app.js"></script></body></html>
