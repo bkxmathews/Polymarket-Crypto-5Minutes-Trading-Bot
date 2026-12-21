@@ -31,3 +31,20 @@ def previous(asset, start):
         closing=closing,
         change=closing / opening - 1,
     )
+
+
+def live_reference(m):
+    """Only trust explicit opening metadata tied to this exact contract."""
+    raw = get(EVENTS + m.slug)
+    require(
+        raw["slug"] == m.slug
+        and raw["closed"] is False
+        and any(
+            x.get("conditionId") == m.cid and x.get("slug") == m.slug
+            for x in raw["markets"]
+        ),
+        "Referência de abertura divergente",
+    )
+    ref = number(raw["eventMetadata"]["priceToBeat"])
+    require(ref > 0, "Referência de abertura inválida")
+    return ref

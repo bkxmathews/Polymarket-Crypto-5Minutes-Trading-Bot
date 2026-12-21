@@ -1,0 +1,160 @@
+"""Optional public event notifications. Never build a book from unsequenced deltas."""
+
+import json
+import threading
+import time
+from collections import deque
+from decimal import Decimal as D
+from pathlib import Path
+import sys
+from .market import require, number, MAX_AGE
+
+MARKET = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
+RTDS = "wss://ws-live-data.polymarket.com"
+
+
+class Tape:
+    def __init__(self, m):
+        self.m = m
+        self.lock = threading.Lock()
+        self.trades = deque(maxlen=2048)
+        self.spot = None
+        self.reference = None
+        self.last = {}
+        self.wake = threading.Event()
+        self.errors = {}
+        self.closed = threading.Event()
+
+    def receive(self, data, now):
+        with self.lock:
+            spot = data.get("topic") == "crypto_prices_chainlink"
+            d = data["payload"] if spot else data
+            stamp = int(d["timestamp"]) / 1000
+            require(
+                self.m.start <= stamp <= now < self.m.start + 300
+                and now - stamp <= MAX_AGE,
+                "Evento expirado",
+            )
+            if spot:
+                require(d["symbol"].lower() == self.m.asset + "/usd", "Ativo incorreto")
+                key = "spot"
+            else:
+                require(d["market"] == self.m.cid, "Condição incorreta")
+                kind = d["event_type"]
+                if kind not in ("book", "price_change", "last_trade_price"):
+                    return
+                ids = (
+                    [x["asset_id"] for x in d["price_changes"]]
+                    if kind == "price_change"
+                    else [d["asset_id"]]
+                )
+                require(
+                    ids and set(ids) <= {self.m.up, self.m.down}, "Token divergente"
+                )
+                key = "market"
+            require(stamp >= self.last.get(key, (0, 0))[0], "Evento regrediu")
+            if spot:
+                self.spot = number(d["value"], D(".00000001"))
+            elif kind == "last_trade_price" and d["asset_id"] == self.m.up:
+                trade = (
+                    stamp,
+                    number(d["price"], D(".000001"), D(".999999")),
+                    number(d["size"], D(".000001")),
+                    {"BUY": 1, "SELL": -1}[d["side"]],
+                )
+                if trade not in self.trades:
+                    self.trades.append(trade)
+            self.last[key] = (stamp, now)
+            self.errors.pop(key, None)
+            if not spot:
+                self.wake.set()
+
+    def snapshot(self, now, reference):
+        with self.lock:
+            active = {
+                k: v
+                for k, v in self.last.items()
+                if v[1] <= now and 0 <= now - v[0] <= MAX_AGE
+            }
+            out = dict(
+                source="HTTP+WS" if "market" in active else "HTTP",
+                latency_ms={k: round((r - t) * 1000) for k, (t, r) in active.items()},
+                errors=self.errors.copy(),
+            )
+            if "market" in active:
+                out["trades"] = [
+                    (p, q, s) for t, p, q, s in self.trades if 0 <= now - t <= 60
+                ]
+            if "spot" in active:
+                out["spot"] = self.spot
+                if reference is None and self.reference and self.reference[1] <= now:
+                    reference = self.reference[0]
+                if reference is not None:
+                    ref = number(reference, D(".00000001"))
+                    out.update(reference=ref, distance=self.spot / ref - 1)
+            return out
+
+    def run(self, connect, channel):
+        spot = channel == "spot"
+        symbol = self.m.asset + "/usd"
+        sub = (
+            {
+                "action": "subscribe",
+                "subscriptions": [
+                    dict(
+                        topic="crypto_prices_chainlink",
+                        type="*",
+                        filters=json.dumps({"symbol": symbol}),
+                    )
+                ],
+            }
+            if spot
+            else {"type": "market", "assets_ids": [self.m.up, self.m.down]}
+        )
+        delay = 1
+        while not self.closed.is_set() and time.time() < self.m.start + 300:
+            try:
+                with connect(
+                    RTDS if spot else MARKET,
+                    open_timeout=4,
+                    close_timeout=1,
+                    max_size=1000000,
+                    ping_interval=10,
+                ) as ws:
+                    ws.send(json.dumps(sub))
+                    received = heartbeat = time.monotonic()
+                    while not self.closed.is_set() and time.time() < self.m.start + 300:
+                        if time.monotonic() - received > 20:
+                            raise TimeoutError("Sem atualização")
+                        if time.monotonic() - heartbeat >= 5:
+                            ws.send("PING")
+                            heartbeat = time.monotonic()
+                        raw = ws.recv(timeout=8)
+                        if raw == "PONG":
+                            continue
+                        message = json.loads(raw, parse_float=D)
+                        for d in message if isinstance(message, list) else [message]:
+                            self.receive(d, time.time())
+                            received = time.monotonic()
+                            delay = 1
+            except Exception as exc:
+                with self.lock:
+                    self.last.pop(channel, None)
+                    if not spot:
+                        self.trades.clear()
+                    self.errors[channel] = type(exc).__name__
+                self.closed.wait(delay)
+                delay = min(delay * 2, 30)
+
+
+def optional_connector():
+    root = Path.home() / ".poly-practice" / "stream"
+    if not (root / "enabled").is_file():
+        return None
+    try:
+        sys.path.append(str(root))
+        from websockets.sync.client import connect
+
+        return connect
+    except ImportError:
+        return None
