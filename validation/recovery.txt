@@ -1,0 +1,4 @@
+settle True
+{'asset': 'hype', 'start': 1797834600, 'side': 'DOWN', 'state': 'FILLED', 'qty': 2030456, 'spent': 999999, 'fees': 5075, 'pnl': 1030457, 'winner': 'DOWN'}
+{'asset': 'eth', 'start': 1797834900, 'side': 'UP', 'state': 'FILLED', 'qty': 1660023, 'spent': 999999, 'fees': 3985, 'pnl': -999999, 'winner': 'DOWN'}
+integrity ok

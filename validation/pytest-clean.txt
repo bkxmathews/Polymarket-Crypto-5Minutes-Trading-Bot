@@ -1,0 +1,20 @@
+............................................                          [100%]
+=============================== warnings summary ===============================
+<clean-venv>/lib/python3.12/site-packages/typer/__init__.py:24
+  <clean-venv>/lib/python3.12/site-packages/typer/__init__.py:24: DeprecationWarning: 'click.utils.get_binary_stream' is deprecated and will be removed in Click 9.0.
+    from click.utils import get_binary_stream as get_binary_stream
+
+<clean-venv>/lib/python3.12/site-packages/typer/__init__.py:25
+  <clean-venv>/lib/python3.12/site-packages/typer/__init__.py:25: DeprecationWarning: 'click.utils.get_text_stream' is deprecated and will be removed in Click 9.0.
+    from click.utils import get_text_stream as get_text_stream
+
+<clean-venv>/lib/python3.12/site-packages/nautilus_trader/persistence/catalog/parquet.py:825
+  <clean-venv>/lib/python3.12/site-packages/nautilus_trader/persistence/catalog/parquet.py:825: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    period: pd.Timedelta = pd.Timedelta(days=1),
+
+<clean-venv>/lib/python3.12/site-packages/nautilus_trader/persistence/catalog/parquet.py:891
+  <clean-venv>/lib/python3.12/site-packages/nautilus_trader/persistence/catalog/parquet.py:891: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    period: pd.Timedelta = pd.Timedelta(days=1),
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+44 passed, 4 warnings, 3 subtests passed in 28.15s
