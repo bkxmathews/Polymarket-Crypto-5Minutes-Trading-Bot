@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal as D
 
+MAX_AGE = 8
 ASSETS = ("btc", "eth", "sol", "xrp", "doge", "hype", "bnb")
 CLOB = "https://clob.polymarket.com/"
 GAMMA = "https://gamma-api.polymarket.com/markets/slug/"
@@ -108,6 +109,7 @@ class Book:
     bids: tuple
     asks: tuple
     tick: D
+    minimum: D | None = None
 
     @property
     def mid(self):
@@ -119,19 +121,36 @@ class Book:
 
     def verify(self, m, side, now):
         require(self.cid == m.cid and self.token == m.token(side), "Token incorreto")
+        age = now - self.stamp
+        require(m.start <= now < m.start + 300, f"{side} · janela encerrada ou futura")
         require(
-            m.start <= now < m.start + 300
-            and m.start <= self.stamp
-            and -1 <= now - self.stamp <= 8,
-            "Livro desatualizado",
+            self.stamp >= m.start,
+            f"{side} · livro anterior à abertura ({self.stamp - m.start:.2f}s)",
         )
-        require(self.asks and self.bids and self.spread > 0, "Livro vazio ou cruzado")
+        require(
+            -1 <= age <= MAX_AGE,
+            f"{side} · idade {age:.2f}s fora de −1 a {MAX_AGE}s · confira o relógio",
+        )
+        require(
+            self.bids and self.asks,
+            f"{side} · lado vazio · {len(self.bids)} compras / {len(self.asks)} vendas",
+        )
+        require(
+            self.spread > 0,
+            f"{side} · livro cruzado ou travado · bid {self.bids[0][0]} ≥ ask {self.asks[0][0]}",
+        )
 
 
 def book(m, side, raw=None, now=None):
-    if raw is None:
+    network = raw is None
+    if network:
         raw = get(CLOB + "book?token_id=" + m.token(side))
     tick = number(raw["tick_size"], D(".000001"), D(".1"))
+    minimum = (
+        number(raw["min_order_size"], D(".000001"))
+        if network or "min_order_size" in raw
+        else None
+    )
 
     def levels(name):
         rows = [
@@ -152,8 +171,13 @@ def book(m, side, raw=None, now=None):
         levels("bids"),
         levels("asks"),
         tick,
+        minimum,
     )
-    b.verify(m, side, time.time() if now is None else now)
+    try:
+        b.verify(m, side, time.time() if now is None else now)
+    except ValueError as exc:
+        exc.snapshot = b
+        raise
     return b
 
 

@@ -40,3 +40,7 @@ Os intervalos acima medem tempo monotônico entre o início do primeiro ciclo e 
 ## Cobertura e pendências
 
 [Mapa por achado](IMPLEMENTATION_REPORT.md). A cobertura inclui leitor de resultados, cancelamento antes do ACK, parcial com cancelamento do saldo, duplicidade, reabertura de banco, custo adulterado, limite de preço em vários níveis, lock, reserva concorrente, falha de API, indisponibilidade de probabilidade e isolamento temporal. Testes sintéticos de timeout exercitam recibo durável e aplicação idempotente. Sem prova de crash em todos os pontos, falha física de disco, sincronismo entre aparelhos, instalações Windows/ARM64 ou equivalência a uma corretora. O motor não usa serviços privados.
+
+## Revisão após teste físico no Android
+
+No ambiente restaurado, a suíte geral passou com 49 testes e 3 subtestes em 27,97 s. Chromium em 360×780 também verificou a visualização de rejeição atual e histórica em banco descartável. A [investigação](ANDROID_DIAGNOSTICS.md) contém critérios, dados públicos e limites de reprodução em Linux. O feedback sobre Python 3.14.11 no aparelho corresponde à versão anterior.

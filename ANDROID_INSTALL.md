@@ -25,3 +25,13 @@ O runtime usa Python 3.10+ com ssl, sqlite3, decimal, threading e fcntl no Andro
 Servidor restrito ao loopback. Para ver a mesma sessão pelo segundo celular, pode-se usar OpenSSH no Termux pela mesma rede privada confiável. No primeiro instale openssh, autentique por chave pública, desabilite senha e só então inicie sshd na porta padrão 8022. No segundo, com cliente SSH e chave autorizada, use `ssh -NT -L 8501:127.0.0.1:8501 -p 8022 USUARIO@IP_PRIVADO_DO_PRIMEIRO`. Abra o mesmo endereço local no segundo. Não exponha a porta HTTP à internet.
 
 Alternativa se o telefone não conseguir manter o processo ativo: servidor Linux próprio com disco persistente, Python 3.10+, usuário dedicado e acesso SSH por chave. Execute o mesmo clone e start.sh na sessão remota, por exemplo em tmux. No Termux use `ssh -NT -L 8501:127.0.0.1:8501 USUARIO@SERVIDOR`. O navegador continua usando localhost. Hospedagem externa e disponibilidade permanente não foram contratadas nem verificadas.
+
+## Atualizar a instalação após o primeiro teste Android
+
+Pare o servidor no Termux com Ctrl+C. Na mesma instalação, execute:
+
+```sh
+cd ~/poly-practice && git pull --ff-only origin bot-v2-development && bash start.sh
+```
+
+Reabra http://127.0.0.1:8501. O banco em ~/.poly-practice permanece no lugar. A revisão adiciona uma tabela de diagnósticos e um índice. Se o intervalo salvo for 8 s, pause e ajuste para 5 s no painel. Consulte [diagnóstico de cotações](ANDROID_DIAGNOSTICS.md). Não apague o banco e não substitua alterações locais à força caso o Git recuse a atualização.

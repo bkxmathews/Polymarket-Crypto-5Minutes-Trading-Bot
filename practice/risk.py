@@ -16,7 +16,7 @@ DEFAULT = dict(
     slip="0.02",
     price="0.65",
     momentum="0.02",
-    interval=8,
+    interval=5,
     overrides={},
 )
 INITIAL = 100 * UNIT
@@ -158,10 +158,15 @@ def validate(db, i, now):
     )
     a = account(db, now)
     risk = x + a["exposure"]
-    require(x <= a["cash"] and risk <= money(c["total"]), "Saldo ou exposição")
-    require(
-        x + a["assets"].get(m.asset, 0) <= money(c["per_asset"]), "Limite por ativo"
-    )
-    require(a["slots"] < c["slots"], "Sem vagas")
-    require(a["loss"] + risk <= money(c["daily"]), "Limite diário")
-    require(a["dd"] + risk <= money(c["drawdown"]), "Drawdown")
+
+    def limit(name, amount, maximum):
+        require(
+            amount <= maximum, f"{name} · US$ {D(amount) / UNIT} > {D(maximum) / UNIT}"
+        )
+
+    limit("Saldo disponível", x, a["cash"])
+    limit("Exposição global", risk, money(c["total"]))
+    limit("Limite por ativo", x + a["assets"].get(m.asset, 0), money(c["per_asset"]))
+    require(a["slots"] < c["slots"], f"Sem vagas · {a['slots']}/{c['slots']}")
+    limit("Limite diário", a["loss"] + risk, money(c["daily"]))
+    limit("Drawdown", a["dd"] + risk, money(c["drawdown"]))

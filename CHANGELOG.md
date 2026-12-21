@@ -6,3 +6,9 @@ Partida em audit-complete, 03fea3a. A auditoria original permanece em audit/.
 - C–F — descoberta pública, identidade por token, diário SQLite, reservas, proteção de risco e liquidação exclusivamente por vencedor.
 - G/H — política determinística, replay, painel local móvel, trava de processo, controles e telemetria.
 - I/J — instalação leve, testes integrados e relatórios. Não há migração automática do histórico antigo ou de configurações financeiras.
+
+## Revisão das cotações após uso em Termux
+
+- Coleta concorrente dos dois livros, agendamento entre inícios e padrão de 5 s para configurações novas.
+- Revalidação dupla para divergência de referência antiga, quantidade mínima do livro e histórico com validade própria.
+- Diagnóstico de preço, latência, níveis, recusas e recuperação de preço inicial em registros antigos. [Relatório](ANDROID_DIAGNOSTICS.md).

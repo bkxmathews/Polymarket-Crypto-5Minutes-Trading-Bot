@@ -13,3 +13,7 @@ O banco fica no diretório pessoal. Não rode duas cópias com diretórios pesso
 O indicador EV/cota é experimental. Sem histórico comparável suficiente aparece um traço. O motor registra simulações exploratórias para produzir observações, sem transformar momentum em probabilidade. O painel distingue a frequência de acertos com resultados oficiais dos valores monetários da simulação. Os limites por ordem, ativo e total devem ser crescentes ou iguais. A reserva inclui taxas e a perda potencial das posições abertas é abatida dos limites. Se o limite de perda ou drawdown for menor que a stake, o motor recusará entradas.
 
 Os logs da tela mostram os eventos e decisões mais recentes. Amostras rotineiras de abstenção antigas podem ser descartadas após 50 mil decisões. Os registros financeiros continuam no banco. Se o aparelho apresentar horário incorreto, ative sincronização automática antes de interpretar alarmes de atraso.
+
+### Interpretação dos diagnósticos de cotação
+
+Em Mercados, compare as idades dos dois livros, bid, ask, quantidade de níveis, spread e o preço de referência Gamma. Em Operações, abra o histórico para ver o limite congelado e o preço na execução. Registros antigos podem ter somente o preço inicial. A prática respeita o mínimo de cotas indicado no livro antes da reserva, sem aumentar o orçamento. O intervalo recomendado é 5 s. Veja [detalhes, medições e limites](ANDROID_DIAGNOSTICS.md).

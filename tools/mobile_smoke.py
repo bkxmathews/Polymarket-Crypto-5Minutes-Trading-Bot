@@ -20,6 +20,65 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto("http://127.0.0.1:8501")
         page.get_by_text("Encerrado", exact=True).wait_for(timeout=4000)
+        # Exercise both a legacy and a current rejection on a disposable ledger.
+        import json, sqlite3
+
+        with sqlite3.connect(home + "/.poly-practice/practice.sqlite") as db:
+            for i in (1, 2):
+                oid = "demo" + str(i)
+                db.execute(
+                    "insert into orders values(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        oid,
+                        "btc",
+                        i * 300,
+                        oid,
+                        "{}",
+                        "DOWN",
+                        "22",
+                        1000000,
+                        ".18",
+                        350 + i,
+                        "REJECTED",
+                    ),
+                )
+                db.execute(
+                    "insert into decisions(at,asset,data) values(?,?,?)",
+                    (
+                        350 + i,
+                        "btc",
+                        json.dumps(
+                            dict(
+                                stage="INTENT",
+                                order=oid,
+                                down=".16",
+                                online=False,
+                                reason="Demo",
+                                start=300,
+                                signal="DOWN",
+                            )
+                        ),
+                    ),
+                )
+            db.execute(
+                "insert into diagnostics values(?,?)",
+                (
+                    "demo2",
+                    json.dumps(
+                        dict(
+                            first_ask=".16",
+                            ask=".19",
+                            quantity_available=0,
+                            reason="Ask 0.19 > limite 0.18",
+                        )
+                    ),
+                ),
+            )
+        page.reload()
+        page.get_by_text("Operações", exact=True).click()
+        page.get_by_text("Ask 0.19 > limite 0.18", exact=True).wait_for(timeout=3500)
+        page.get_by_text("Registro antigo", exact=False).wait_for(timeout=3500)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         for name in [
             "Mercados",
             "Operações",

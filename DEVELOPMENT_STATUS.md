@@ -21,3 +21,7 @@
 2. Exercitar interrupção forçada durante reserva, ACK e commit em banco descartável. Confirmar que o histórico recuperado bate com as invariantes de tests/test_ledger.py. Medir degradação em 24 horas com perda de rede e crescimento do banco. Acrescentar política de backup e rotação após medir. Não afrouxar barreiras para produzir entradas.
 3. Coletar snapshots públicos com horário de origem. Medir atraso Gamma frente ao CLOB e revisar qualidade da referência. A interface mostra as últimas decisões, não captura todos os níveis históricos. Replay atual recebe frames preparados pelo chamador. Comparar estratégias por janela temporal fora da amostra, separando versões e incluindo abstinências. Verificar taxas e mínimos contra a documentação vigente por tipo de ordem.
 4. Manter assinatura, resgate e produção ausentes. Qualquer mudança desse escopo exige revisão e autorização novas.
+
+## Retorno do primeiro teste físico
+
+A versão 9ac2da6 funcionou em Termux com Python 3.14.11 segundo o usuário. A revisão seguinte está documentada em [ANDROID_DIAGNOSTICS.md](ANDROID_DIAGNOSTICS.md). O próximo teste físico deve comparar a cadência entre inícios e as idades por token e conferir a leitura de uma rejeição anterior sem recriar o banco. WebSocket continua em avaliação. O modo financeiro continua indisponível.

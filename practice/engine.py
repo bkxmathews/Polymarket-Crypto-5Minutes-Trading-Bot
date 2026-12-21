@@ -1,11 +1,12 @@
 import json
 import time
 import uuid
+from datetime import datetime
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from .market import GAMMA, contract, book, get, array, number, require
+from .market import MAX_AGE, GAMMA, contract, book, get, array, number, require
 from .evaluation import estimate
-from .strategy import analyze
+from .strategy import analyze, audit
 from .ledger import event
 from .risk import control
 from .settlement import settle
@@ -17,12 +18,83 @@ def reason(e):
     return type(e).__name__ + " " + str(getattr(e, "code", ""))
 
 
+def pair(m, data):
+    start = time.monotonic()
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(book, m, side) for side in ("UP", "DOWN")]
+    data["pair_ms"] = round((time.monotonic() - start) * 1000)
+    books = []
+    errors = []
+    for side, f in zip(("UP", "DOWN"), futures):
+        error = f.exception()
+        if error:
+            errors.append(error)
+            b = getattr(error, "snapshot", None)
+        else:
+            b = f.result()
+            books.append(b)
+        if b is not None:
+            prefix = side.lower()
+            data[prefix + "_stamp"] = b.stamp
+            data[prefix + "_min"] = b.minimum
+            data[prefix + "_bid"] = b.bids[0][0] if b.bids else None
+            data[prefix] = b.asks[0][0] if b.asks else None
+            data[prefix + "_levels"] = [len(b.bids), len(b.asks)]
+    if errors:
+        raise errors[0]
+    return books
+
+
+def reference(raw, up, now, data):
+    idx = [i.upper() for i in array(raw["outcomes"])].index("UP")
+    price = number(array(raw["outcomePrices"])[idx], 0, 1)
+    delta = abs(price - up.mid)
+    data.update(gamma=price, mid=up.mid, deviation=delta)
+    age = None
+    if raw.get("updatedAt"):
+        stamp = datetime.fromisoformat(raw["updatedAt"].replace("Z", "+00:00"))
+        require(stamp.tzinfo is not None, "Gamma sem fuso horário")
+        age = round(now - stamp.timestamp(), 3)
+        data["gamma_age"] = age
+        require(age >= -1, "Gamma à frente do relógio local")
+    # updatedAt covers metadata, not an executable quote timestamp.
+    if delta <= number(".20"):
+        return False
+    require(
+        age is not None and age > MAX_AGE,
+        f"Divergência Gamma/CLOB {delta} > 0,20 · referência recente ou sem horário",
+    )
+    data["confirm_required"] = True
+    return True
+
+
+def confirm_pair(m, up, down, c, data):
+    check = {}
+    fresh = pair(m, check)
+    now = time.time()
+    audit(m, *fresh, now, c)
+    data["confirmation_ms"] = check["pair_ms"]
+    for previous, current in zip((up, down), fresh):
+        require(current.stamp > previous.stamp, "Confirmação CLOB sem atualização")
+        require(
+            previous.tick == current.tick and previous.minimum == current.minimum,
+            "Regras do livro mudaram",
+        )
+        require(
+            abs(previous.mid - current.mid) <= previous.tick,
+            "Confirmação CLOB variou mais de um tick",
+        )
+    data["confirmed"] = True
+
+
 class Engine:
     def __init__(self, store):
         self.store = store
         self.session = uuid.uuid4().hex
         self.history = {}
         self.next_settle = {}
+        self.last_scan = {}
+        self.last_stamp = {}
         with store.tx() as db:
             now = time.time()
             db.execute("insert into sessions values(?,?,?,0)", (self.session, now, now))
@@ -45,38 +117,56 @@ class Engine:
             epoch=epoch,
         )
         oid = None
+        clock = time.monotonic()
+        if a in self.last_scan:
+            data["period"] = round(clock - self.last_scan[a], 3)
+        self.last_scan[a] = clock
+        data.update(
+            spread_limit=c["spread"],
+            slip_limit=c["slip"],
+            price_limit=c["price"],
+            interval=c["interval"],
+            stake=c["stake"],
+        )
         try:
             raw = get(GAMMA + f"{a}-updown-5m-{start}")
+            data["gamma_ms"] = round((time.monotonic() - clock) * 1000)
             m = contract(raw, a, start)
-            up, down = book(m, "UP"), book(m, "DOWN")
+            up, down = pair(m, data)
             now = time.time()
             up.verify(m, "UP", now)
             down.verify(m, "DOWN", now)
-            idx = [i.upper() for i in array(raw["outcomes"])].index("UP")
-            gamma_price = number(array(raw["outcomePrices"])[idx], 0, 1)
             data.update(
                 online=True,
-                up=up.asks[0][0],
-                down=down.asks[0][0],
                 spread=max(up.spread, down.spread),
                 volume=raw.get("volumeNum"),
                 depth=sum(p * q for p, q in up.asks[:3]),
                 stamp=min(up.stamp, down.stamp),
-                deviation=abs(gamma_price - up.mid),
+                skew=round(abs(up.stamp - down.stamp), 3),
                 fee=m.fee,
                 cid=m.cid,
             )
-            require(data["deviation"] <= number(".20"), "Divergência Gamma/CLOB")
+            needs_confirmation = reference(raw, up, now, data)
             key = (m.cid, epoch)
             old, history = self.history.get(a, (None, []))
-            if old != key or (
-                history and now - history[-1][0] > max(20, 2 * c["interval"])
-            ):
+            if old != key:
+                data["reset"] = "Novo contrato, sessão ou configuração"
                 history = []
+            elif history and now - history[-1][0] > max(20, 2 * c["interval"]):
+                data["reset"] = "Lacuna na coleta"
+                history = []
+            elif history:
+                require(
+                    up.stamp > self.last_stamp[a], "Snapshot UP repetido ou anterior"
+                )
+            history = [(ts, p) for ts, p in history if 0 < now - ts <= 60]
+            data["history"] = len(history)
             intent, info = analyze(m, up, down, history, now, c, epoch)
             self.history[a] = (key, (history + [(now, up.mid)])[-30:])
+            self.last_stamp[a] = up.stamp
             data.update(info)
             if intent and mode == "RUN":
+                chosen = up if intent.side == "UP" else down
                 with self.store.tx(False) as db:
                     require(
                         not db.execute(
@@ -95,15 +185,34 @@ class Engine:
                         data["exploratory"] = True
                 from .strategy import check_intent
 
-                check_intent(intent, m, up, down, history, now, c)
+                if needs_confirmation:
+                    confirm_pair(m, up, down, c, data)
+                check_intent(intent, m, up, down, history, time.time(), c)
                 oid = self.store.reserve(intent, evidence=data)
                 data["order"] = oid
                 if self.store.ack(oid):
                     time.sleep(0.25)
                     # Fresh depth after latency. No retries of financial intents.
                     latest = book(m, intent.side)
-                    require(latest.spread <= number(c["spread"]), "Spread mudou")
+                    data.update(
+                        second_ask=latest.asks[0][0], second_spread=latest.spread
+                    )
+                    require(
+                        latest.tick == chosen.tick and latest.minimum == chosen.minimum,
+                        "Regras do livro mudaram",
+                    )
+                    require(latest.stamp >= chosen.stamp, "Livro de execução regrediu")
+                    require(
+                        latest.spread <= number(c["spread"]),
+                        f"Spread mudou · {latest.spread} > {c['spread']}",
+                    )
                     data["reason"] = self.store.match(oid, latest)
+                    if data["reason"] == "REJECTED":
+                        with self.store.tx(False) as db:
+                            diag = db.execute(
+                                "select data from diagnostics where id=?", (oid,)
+                            ).fetchone()
+                            data["reason"] = json.loads(diag[0])["reason"]
                 else:
                     data["reason"] = "Cancelada"
             elif mode != "RUN":
@@ -112,13 +221,13 @@ class Engine:
             raise
         except Exception as e:
             if oid:
-                self.store.cancel(oid)
+                self.store.cancel(oid, reason(e))
             data["reason"] = reason(e)
-            if not isinstance(e, ValueError) or not data.get("policy"):
-                self.history.pop(a, None)
-            if not isinstance(e, ValueError):
+            if not data.get("policy") or not isinstance(e, ValueError):
                 data["online"] = False
-        data["ms"] = round((time.time() - started) * 1000)
+                data["signal"] = "ABSTER"
+            # Never append invalid quotes. Valid observations age out naturally.
+        data["ms"] = round((time.monotonic() - clock) * 1000)
         self.save(a, data)
 
     def resolve(self, oid):
@@ -166,7 +275,9 @@ class Engine:
     def loop(self, wake, done):
         while not done.is_set():
             try:
+                t0 = time.monotonic()
                 delay = self.cycle()
+                delay = max(0.5, delay - (time.monotonic() - t0))
             except Exception as e:
                 with self.store.tx() as db:
                     db.execute("update control set mode='KILL',epoch=epoch+1")

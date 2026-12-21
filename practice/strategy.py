@@ -9,11 +9,21 @@ from .ledger import Intent
 def audit(m, up, down, now, c):
     up.verify(m, "UP", now)
     down.verify(m, "DOWN", now)
-    require(abs(up.stamp - down.stamp) <= 4, "Livros dessincronizados")
-    require(abs(up.mid + down.mid - 1) <= D(".04"), "Par incoerente")
-    require(max(up.spread, down.spread) <= D(str(c["spread"])), "Spread excessivo")
     require(
-        m.asset in c["assets"] and m.start + 10 <= now < m.start + 280, "Fora da janela"
+        abs(up.stamp - down.stamp) <= 4,
+        f"Livros dessincronizados · {abs(up.stamp - down.stamp):.2f}s > 4s",
+    )
+    require(
+        abs(up.mid + down.mid - 1) <= D(".04"),
+        f"Par incoerente · soma dos centros {up.mid + down.mid} fora de 0,96–1,04",
+    )
+    require(
+        max(up.spread, down.spread) <= D(str(c["spread"])),
+        f"Spread {max(up.spread, down.spread)} > {c['spread']}",
+    )
+    require(
+        m.asset in c["assets"] and m.start + 10 <= now < m.start + 280,
+        f"Fora da janela · {now - m.start:.1f}s · permitido de 10 a <280s",
     )
 
 
@@ -37,8 +47,11 @@ def analyze(m, up, down, history, now, c, epoch):
         policy="momentum-depth-v1",
     )
     threshold = D(str(c["overrides"].get(m.asset, c["momentum"])))
+    info.update(threshold=threshold, history=len(past), required=3)
     if len(past) < 3:
-        return None, dict(info, reason="Coletando histórico")
+        return None, dict(
+            info, reason=f"Coletando histórico · {len(past) + 1}/4 amostras"
+        )
     if abs(momentum) <= max(threshold, vol) or pressure * momentum <= 0:
         return None, dict(info, reason="Movimento sem confirmação")
     side = "UP" if momentum > 0 else "DOWN"
@@ -48,11 +61,32 @@ def analyze(m, up, down, history, now, c, epoch):
     cap = (cap // b.tick) * b.tick
     # Break-even only. No empirical win probability is assumed.
     info["breakeven"] = cap + m.fee * cap * (1 - cap)
-    if (
-        price > cap
-        or sum(p * q for p, q in b.asks if p <= cap) < D(str(c["stake"])) / 4
-    ):
-        return None, dict(info, reason="Preço ou profundidade insuficiente")
+    available = sum((p * q for p, q in b.asks if p <= cap), D(0))
+    floor = D(str(c["stake"])) / 4
+    info.update(
+        first_ask=price,
+        cap=cap,
+        eligible=available,
+        liquidity_floor=floor,
+        minimum=b.minimum,
+        tick=b.tick,
+        side=side,
+    )
+    if price > cap:
+        return None, dict(info, reason=f"Ask {price} > teto {cap}")
+    if available < floor:
+        return None, dict(info, reason=f"Liquidez US$ {available} < {floor} até {cap}")
+    if b.minimum is not None:
+        # Conservative sizing policy for practice, not an assertion about live FAK rules.
+        from .ledger import preview
+
+        qty = preview(m, b, cap, money(c["stake"]))
+        info.update(planned=qty)
+        if qty < b.minimum:
+            return None, dict(
+                info,
+                reason=f"{side} · {qty} cotas possíveis < mínimo do livro {b.minimum} · sem aumentar stake",
+            )
     return Intent(m, side, m.token(side), money(c["stake"]), cap, now, epoch), dict(
         info, signal=side, reason="Momentum e pressão alinhados"
     )

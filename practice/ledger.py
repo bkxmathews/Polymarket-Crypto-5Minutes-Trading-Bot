@@ -15,12 +15,14 @@ SCHEMA = """
 create table if not exists control(id integer primary key check(id=1),mode text,config text,epoch integer);
 create table if not exists sessions(id text primary key,started real,heartbeat real,latency real);
 create table if not exists decisions(id integer primary key,at real,asset text,data text);
+create index if not exists decisions_at on decisions(at,asset);
 create index if not exists decisions_asset on decisions(asset,id);
 create table if not exists events(id integer primary key,at real,kind text,detail text);
 create table if not exists orders(
  id text primary key, asset text, start integer, cid text unique, market text, side text,
  token text, budget integer check(budget>0), cap text, created real, state text,
  unique(asset,start));
+create table if not exists diagnostics(id text primary key references orders, data text);
 create table if not exists receipts(id text primary key references orders, payload text);
 create table if not exists fills(id text references orders,level integer,price text,
  shares integer check(shares>0),cost integer check(cost>0),fee integer check(fee>=0),primary key(id,level));
@@ -77,6 +79,21 @@ def levels(order, book):
         remaining -= cost + fee
         fills.append([str(p), qty, cost, fee])
     return ["FILLED" if remaining <= 3 else "PARTIAL" if fills else "REJECTED", fills]
+
+
+def preview(m, book, cap, budget):
+    order = dict(market=json.dumps(asdict(m), default=str), budget=budget, cap=cap)
+    return D(sum(f[1] for f in levels(order, book)[1])) / UNIT
+
+
+def diagnostic(db, oid, **fields):
+    old = db.execute("select data from diagnostics where id=?", (oid,)).fetchone()
+    data = json.loads(old[0]) if old else {}
+    data.update(fields)
+    db.execute(
+        "insert or replace into diagnostics values(?,?)",
+        (oid, json.dumps(data, default=str)),
+    )
 
 
 def apply(db, oid):
@@ -141,6 +158,28 @@ class Ledger:
                 ),
             )
             if evidence is not None:
+                diagnostic(
+                    db,
+                    oid,
+                    **{
+                        k: evidence.get(k)
+                        for k in (
+                            "first_ask",
+                            "eligible",
+                            "liquidity_floor",
+                            "minimum",
+                            "planned",
+                            "tick",
+                            "slip_limit",
+                            "price_limit",
+                            "spread_limit",
+                            "gamma",
+                            "gamma_age",
+                            "deviation",
+                            "stamp",
+                        )
+                    },
+                )
                 db.execute(
                     "insert into decisions(at,asset,data) values(?,?,?)",
                     (
@@ -174,13 +213,39 @@ class Ledger:
                 event(db, "CANCELLED", oid)
                 return "CANCELLED"
             m = decode(order)
+            ask = book.asks[0][0] if book.asks else None
+            cap = D(order["cap"])
+            diagnostic(
+                db,
+                oid,
+                ask=ask,
+                cap=cap,
+                age=round(now - book.stamp, 3),
+                delay=round(now - order["created"], 3),
+                quantity_available=sum(q for p, q in book.asks if p <= cap),
+                spread=book.spread if ask and book.bids else None,
+            )
             if now >= m.start + 300 or not 0 <= now - order["created"] <= 6:
                 db.execute("update orders set state='EXPIRED' where id=?", (oid,))
+                diagnostic(db, oid, reason="Janela encerrada ou atraso fora de 0–6s")
                 event(db, "EXPIRED", oid)
                 return "EXPIRED"
             book.verify(m, order["side"], now)
             require(book.stamp >= order["created"] - 2, "Snapshot anterior")
             receipt = levels(order, book)
+            if receipt[0] == "REJECTED":
+                why = (
+                    f"Ask {ask} > limite {cap} · sem vendas elegíveis"
+                    if ask > cap
+                    else "Orçamento insuficiente após taxa e arredondamento"
+                )
+                diagnostic(db, oid, reason=why)
+            elif receipt[0] == "PARTIAL":
+                diagnostic(
+                    db,
+                    oid,
+                    reason="Profundidade esgotada até o preço limite · restante cancelado",
+                )
             db.execute("insert into receipts values(?,?)", (oid, json.dumps(receipt)))
             if timeout:
                 db.execute("update orders set state='UNKNOWN' where id=?", (oid,))
@@ -189,12 +254,13 @@ class Ledger:
             apply(db, oid)
             return receipt[0]
 
-    def cancel(self, oid):
+    def cancel(self, oid, reason="Cancelamento local"):
         with self.tx() as db:
             if db.execute(
                 "update orders set state='CANCELLED' where id=? and state in ('RESERVED','ACK')",
                 (oid,),
             ).rowcount:
+                diagnostic(db, oid, reason=reason)
                 event(db, "CANCELLED", oid)
 
     def recover(self):

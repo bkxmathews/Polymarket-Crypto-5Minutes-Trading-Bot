@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from .engine import Engine
 from .ledger import Ledger
-from .market import ASSETS, require
+from .market import ASSETS, MAX_AGE, require
 from .risk import command, control, account
 from .settlement import stats
 
@@ -29,12 +29,46 @@ def snapshot(store):
             )
         }
         for m in markets.values():
-            if m["online"] and (
-                now - m.get("stamp", 0) > 8
-                or m.get("epoch") != epoch
-                or m.get("session") != latest["id"]
+            if m.get("session") != latest["id"] or m.get("epoch") != epoch:
+                m.update(
+                    online=False,
+                    signal="ABSTER",
+                    status="Aguardando a primeira leitura desta configuração",
+                )
+            elif m["online"] and (
+                now - m.get("stamp", 0) > MAX_AGE or now >= m["start"] + 300
             ):
-                m.update(online=False, signal="ABSTER", reason="Último livro expirou")
+                m.update(
+                    online=False,
+                    signal="ABSTER",
+                    status="Janela encerrada"
+                    if now >= m["start"] + 300
+                    else "Cotação expirada",
+                )
+        orders = rows("select * from positions order by created desc limit 100")
+        diagnostics = {
+            r[0]: json.loads(r[1])
+            for r in db.execute(
+                "select id,data from diagnostics where id in (select id from orders order by created desc limit 100)"
+            )
+        }
+        for o in orders:
+            o["diagnostic"] = diagnostics.get(o["id"], {})
+            if o["state"] == "REJECTED" and not o["diagnostic"].get("reason"):
+                # Old intents retain their first quote. Never infer a second price.
+                for record in db.execute(
+                    "select data from decisions where at=? and asset=?",
+                    (o["created"], o["asset"]),
+                ):
+                    data = json.loads(record[0])
+                    if data.get("stage") == "INTENT" and data.get("order") == o["id"]:
+                        o["diagnostic"].update(
+                            first_ask=data.get(o["side"].lower()), legacy=True
+                        )
+                        break
+                o["diagnostic"]["reason"] = (
+                    "Sem cotas até o limite. Registro antigo sem a segunda cotação."
+                )
         return dict(
             mode=mode,
             config=c,
@@ -45,7 +79,8 @@ def snapshot(store):
             account=account(db, now),
             stats=stats(db),
             now=now,
-            orders=rows("select * from positions order by created desc limit 100"),
+            orders=orders,
+            maxAge=MAX_AGE,
             events=rows("select * from events order by id desc limit 50"),
             decisions=rows("select * from decisions order by id desc limit 40"),
         )

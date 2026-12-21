@@ -29,12 +29,42 @@ $('form').onsubmit=e=>{
  for(const a of data.assets)if($('f'+a).value)c.overrides[a]=$('f'+a).value
  send('SAVE',c)
 }
+const age=x=>x==null?'—':(data.now-x).toFixed(2)+' s'
+function quoteInfo(m){
+ const out=[]
+ if(m.gamma!=null){
+  out.push('Gamma UP '+val(m.gamma)+' · centro CLOB '+val(m.mid)+' · diferença '+val(m.deviation)+' / 0,200')
+  out.push('Idade dos metadados Gamma na leitura '+val(m.gamma_age)+' s')
+  if(m.confirm_required)out.push(m.confirmed?'Par CLOB reconfirmado':'Divergência antiga · decisão exige reconfirmação')
+ }
+ if(m.up_stamp||m.down_stamp){
+  for(const k of ['up','down']){
+   out.push(k.toUpperCase()+' bid / ask '+val(m[k+'_bid'])+' / '+val(m[k])+' · níveis '+esc((m[k+'_levels']||[]).join('/'))+' · mín. '+val(m[k+'_min'])+' cotas')
+  }
+  out.push('Diferença entre livros '+val(m.skew)+' / 4 s · spread '+val(m.spread)+' / '+val(m.spread_limit))
+ }
+ if(m.history!=null)out.push('Histórico anterior '+m.history+' de 3 necessários em 60 s')
+ if(m.reset)out.push(esc(m.reset))
+ if(m.cap!=null)out.push('Ask '+val(m.first_ask)+' · teto '+val(m.cap)+' · liquidez US$ '+val(m.eligible)+' / mín. '+val(m.liquidity_floor))
+ if(m.second_ask!=null)out.push('Releitura '+val(m.second_ask)+' · spread '+val(m.second_spread))
+ if(m.period!=null)out.push('Período '+val(m.period)+' s · meta '+esc(m.interval)+' s')
+ if(m.gamma_ms!=null)out.push('Gamma '+esc(m.gamma_ms)+' ms · livros em paralelo '+esc(m.pair_ms)+' ms')
+ return out.join('<br>')
+}
 function market(a){
  const m=data.markets[a]||{}
  const t=m.start?Math.max(0,Math.floor(m.start+300-data.now)):0
  return '<div class="card"><div class="row"><h3>'+a.toUpperCase()+'</h3><small>'+(m.online?'● Atual':'○ Sem cotação válida')+' · '+t+'s</small></div>'+
- '<h2>UP '+val(m.up)+'　DOWN '+val(m.down)+'</h2><p><b>'+esc(m.signal)+'</b> · '+esc(m.reason??'Aguardando início')+'</p>'+
- '<p class="sub">Spread '+val(m.spread)+' · Profundidade UP (3 níveis) US$ '+val(m.depth)+'<br>Volume Gamma '+val(m.volume)+' · '+esc(m.ms)+' ms<br>Pressão '+val(m.pressure)+' · Volatilidade '+val(m.volatility)+'<br>Movimento '+val(m.momentum)+' · Equilíbrio '+val(m.breakeven)+'<br>EV/cota '+val(m.expected_per_share)+' · n '+esc(m.samples??0)+(m.exploratory?' · exploratório':'')+'</p></div>'
+ '<h2>UP '+val(m.up)+'　DOWN '+val(m.down)+'</h2><p><b>'+esc(m.signal)+'</b> · '+esc(m.status||m.reason||'Aguardando início')+'</p>'+
+ (m.status?'<small>Decisão anterior · '+esc(m.reason)+'</small>':'')+
+ '<p class="sub">Idade UP '+age(m.up_stamp)+' · DOWN '+age(m.down_stamp)+' · limite '+data.maxAge+' s<br>Profundidade UP (3 níveis) US$ '+val(m.depth)+'<br>Volume Gamma '+val(m.volume)+' · coleta '+esc(m.ms)+' ms<br>Pressão '+val(m.pressure)+' · Volatilidade '+val(m.volatility)+'<br>Movimento '+val(m.momentum)+' · Equilíbrio '+val(m.breakeven)+'<br>EV/cota '+val(m.expected_per_share)+' · n '+esc(m.samples??0)+(m.exploratory?' · exploratório':'')+'</p>'+
+ (tab===1?'<p class="line sub">'+quoteInfo(m)+'</p>':'')+'</div>'
+}
+function orderInfo(o){
+ const r=o.diagnostic||{}
+ return '<p><b>'+esc(r.reason||'')+'</b></p><p class="sub">Teto '+val(o.cap)+
+  (r.first_ask!=null?' · ask inicial '+val(r.first_ask)+ (r.legacy?'':' · slippage máximo '+val(r.slip_limit)+' · preço máximo '+val(r.price_limit)+'<br>Previstas '+val(r.planned)+' cotas · mínimo '+val(r.minimum)):'')+
+  (r.ask!=null?'<br>Ask na execução '+val(r.ask)+' · elegíveis '+val(r.quantity_available)+' cotas<br>Idade '+val(r.age)+' s / 8 s · atraso '+val(r.delay)+' s / 6 s<br>Spread '+val(r.spread)+' / '+val(r.spread_limit):'')+'</p>'
 }
 function draw(){
  if(!data)return
@@ -45,12 +75,12 @@ function draw(){
  $('form').hidden=tab!==4
  if(!init)setup(d)
  const markets='<div class="cards">'+c.assets.map(market).join('')+'</div>'
- const status='<p class="sub">Heartbeat '+time(d.session.heartbeat)+' · Ciclo '+val(d.session.latency)+'s · Gamma + CLOB · '+c.assets.filter(x=>d.markets[x]?.online).length+'/'+c.assets.length+' atuais</p>'
+ const status='<p class="sub">Heartbeat '+time(d.session.heartbeat)+' · Ciclo '+val(d.session.latency)+'s · Gamma + CLOB · '+c.assets.filter(x=>d.markets[x]?.online).length+'/'+c.assets.length+' atuais</p>'+(c.interval>=8?'<p class=sub>Intervalo ≥ validade do livro. Para reduzir lacunas, selecione 5 s em Configurações.</p>':'')
  let h=''
  if(tab===0)h=(mode==='KILL'?'<p>Novas entradas bloqueadas.</p><div class="actions"><button data-c="RESET">Desarmar e manter encerrado</button></div>':actions)+
  '<div class="grid">'+metric('Saldo livre',cash(a.cash))+metric('Exposição',cash(a.exposure))+metric('PnL realizado',cash(a.pnl))+metric('Em aberto',a.slots)+'</div><h2>Monitoramento</h2>'+status+markets
  if(tab===1)h=status+markets+'<p class="sub">Preços de venda disponíveis por cota. Cotações antigas são apenas referência. Equilíbrio é a probabilidade mínima para cobrir preço limite e taxa estimada.</p>'
- if(tab===2)h='<h2>Últimas 100 intenções simuladas</h2>'+(d.orders.map(o=>'<article class="card"><div class="row"><h3>'+o.asset.toUpperCase()+' · '+o.side+'</h3><b>'+o.state+'</b></div><small>'+new Date(o.created*1000).toLocaleString('pt-BR')+' · '+o.id.slice(0,10)+'</small><p>Reserva inicial '+cash(o.budget)+' · Custo '+cash(o.spent)+'</p><p>Cotas '+o.qty/1e6+' · Taxa '+cash(o.fees)+'</p><p>Vencedor oficial '+esc(o.winner)+' · PnL '+(o.pnl===null?'—':cash(o.pnl))+'</p></article>').join('')||'Nenhuma ordem simulada.')
+ if(tab===2)h='<h2>Últimas 100 intenções simuladas</h2>'+(d.orders.map(o=>'<article class="card"><div class="row"><h3>'+o.asset.toUpperCase()+' · '+o.side+'</h3><b>'+o.state+'</b></div><small>'+new Date(o.created*1000).toLocaleString('pt-BR')+' · '+o.id.slice(0,10)+'</small><p>Reserva inicial '+cash(o.budget)+' · Custo '+cash(o.spent)+'</p>'+orderInfo(o)+'<p>Cotas '+o.qty/1e6+' · Taxa '+cash(o.fees)+'</p><p>Vencedor oficial '+esc(o.winner)+' · PnL '+(o.pnl===null?'—':cash(o.pnl))+'</p></article>').join('')||'Nenhuma ordem simulada.')
  if(tab===3){
  const s=d.stats,n=s.reduce((t,r)=>t+r.n,0),w=s.reduce((t,r)=>t+r.wins,0)
  const lo=Math.min(...a.curve),hi=Math.max(...a.curve)
@@ -60,7 +90,7 @@ function draw(){
  s.map(r=>'<div class="line">'+r.asset.toUpperCase()+' · '+r.filled+' com execução · '+r.wins+'/'+r.n+' acertos<br>PnL '+cash(r.pnl)+' · Taxas '+cash(r.fees)+'</div>').join('')
  }
  if(tab===4)h='<h2>Preferências da prática</h2>'+status
- if(tab===5)h='<h2>Eventos e decisões</h2>'+[...d.events,...d.decisions].sort((a,b)=>b.at-a.at).map(r=>'<div class="line"><small>'+time(r.at)+'</small> <b>'+esc(r.kind||r.asset)+'</b> '+esc(r.detail||JSON.parse(r.data).reason)+'</div>').join('')
+ if(tab===5)h='<h2>Eventos e decisões</h2>'+[...d.events,...d.decisions].sort((a,b)=>b.at-a.at).map(r=>'<div class="line"><small>'+time(r.at)+'</small> <b>'+esc(r.kind||r.asset)+'</b> '+esc(r.detail||JSON.parse(r.data).reason)+(r.data?'<p class="sub">'+quoteInfo(JSON.parse(r.data))+'</p>':'')+'</div>').join('')
  $('screen').innerHTML=h
 }
 async function send(action,settings){
@@ -82,4 +112,4 @@ async function refresh(){
  }catch(e){$('mode').textContent='Sem conexão · estado desconhecido'}
 }
 refresh()
-setInterval(refresh,2500)
+setInterval(refresh,1500)
