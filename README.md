@@ -1,6 +1,6 @@
 # Intervalo 5m • Polymarket em prática
 
-**[Fase 3](PHASE3.md)** · Compras V2 exclusivamente simuladas com orçamento fixo de US$ 1. Previsões em paralelo, saída antecipada experimental desligada por padrão. [Atualização Termux com backup](ANDROID_INSTALL.md#atualizar-para-a-fase-3) · [Métricas locais](http://127.0.0.1:8501/research).
+**[Fase 3.1 · Servidor Android](PHASE31.md)** · [Instalação e atualização com backup](ANDROID_INSTALL.md) · [Pesquisa quantitativa](PHASE3.md). HTTPS obrigatório, acesso privado por navegador e prática exclusiva com US$ 1.
 
 Simulador local para mercados de cinco minutos de BTC, ETH, SOL, XRP, DOGE, HYPE e BNB. Interface em português. Somente consultas públicas e execuções fictícias. O sistema inicia encerrado. Sem chaves, assinatura, resgate, Redis, modelo pago ou Martingale. Não há implementação de modo real nesta versão.
 
@@ -10,10 +10,12 @@ Em uma cópia da branch bot-v2-development, com Python 3.10 ou posterior:
 
 ```sh
 bash install.sh
-bash start.sh
+bash server.sh setup
+# Instale o certificado público conforme o guia Android.
+bash server.sh start
 ```
 
-Acesse [127.0.0.1:8501](http://127.0.0.1:8501) no mesmo dispositivo. Selecione ativos em Configurações e pressione Iniciar. BTC é o ativo inicial e a stake é fixa em US$ 1. O painel é servido por Python e JavaScript local. Substitui o Streamlit para dispensar o conjunto de dependências nativas no Android. Os dados persistem em ~/.poly-practice/practice.sqlite.
+O padrão é https://127.0.0.1:8501 no mesmo dispositivo. Para dois aparelhos, configure o IP privado durante o setup conforme o guia Android. Selecione ativos em Configurações e pressione Iniciar. BTC é o ativo inicial e a stake é fixa em US$ 1. O painel é servido por Python e JavaScript local. Substitui o Streamlit para dispensar o conjunto de dependências nativas no Android. Os dados persistem em ~/.poly-practice/practice.sqlite.
 
 ## Desenvolvimento
 

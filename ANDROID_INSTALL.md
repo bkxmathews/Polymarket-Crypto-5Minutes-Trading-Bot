@@ -1,44 +1,17 @@
-# Android · instalação local de prática
+# Android • servidor de prática 3.1
 
-O primeiro aparelho pode hospedar o processo e abrir o painel no próprio navegador. Use Termux atual do [F-Droid](https://f-droid.org/packages/com.termux/) ou do [projeto Termux](https://github.com/termux/termux-app#installation), sem misturar assinaturas das lojas. Use o diretório privado do Termux. Não coloque o banco em armazenamento compartilhado.
+O aparelho 1 executa Termux, Python e o banco privado. O aparelho 2 só precisa do navegador após instalar uma vez o certificado público. A senha é exclusiva do painel. Nunca use senha financeira, frase de recuperação ou chave de carteira.
 
-Em um novo diretório no Termux, cole o bloco abaixo. Se o fork for privado, use o acesso GitHub autorizado do próprio aparelho. Nenhum segredo da Polymarket é necessário.
+## Antes de começar
 
-```sh
-pkg update
-pkg install -y python git
-cd "$HOME"
-git clone --single-branch -b bot-v2-development https://github.com/bkxmathews/Polymarket-Crypto-5Minutes-Trading-Bot.git poly-practice
-cd poly-practice
-uname -m
-bash install.sh && bash start.sh
-```
+- Use Wi-Fi de confiança nos dois aparelhos. Confira no Android o IPv4 do servidor. Neste exemplo ele é 192.168.1.8. Se possível, reserve esse endereço no DHCP do roteador. Não habilite encaminhamento de portas, DMZ, proxy público ou túnel para a internet. Evite rede de convidados com isolamento de clientes.
+- Mantenha o Termux atual. Para instalação nova, use [Termux do F-Droid](https://f-droid.org/packages/com.termux/). Para inicialização automática, instale também [Termux:Boot](https://f-droid.org/packages/com.termux.boot/) da mesma origem e assinatura do Termux e **abra o complemento uma vez**. Não desinstale o Termux existente. Isso pode apagar seus dados.
+- Pare o servidor anterior com Ctrl+C se estiver em primeiro plano. Em atualizações posteriores use `cd ~/poly-practice && bash server.sh stop`. No segundo aparelho pode encerrar o túnel antigo.
+- Confira data e hora automáticas nos dois telefones. Use armazenamento privado do Termux, fora de Downloads, para o código e o SQLite.
 
-Abra **http://127.0.0.1:8501** no navegador do mesmo aparelho. Para retomar em outro dia, execute `cd ~/poly-practice && bash start.sh`. Para testes mínimos, use `python -m unittest tests.test_market tests.test_ledger tests.test_integrated`. Não instale requirements-dev.txt no celular. O legado de desenvolvimento depende de Nautilus e pacotes nativos sem garantia de wheel Android.
+## Atualização Termux com backup
 
-## Limites da verificação
-
-O runtime usa Python 3.10+ com ssl, sqlite3, decimal, threading e fcntl no Android. Nenhum wheel ARM64 de terceiros é necessário para o painel. O instalador verifica o interpretador local. Linux x86_64 e viewport de celular testados. Não houve execução em aparelho Android, Bionic ou Termux ARM64 real. Confirme se a compilação local oferece SQLite, certificados TLS, travas e gravação em HOME. Não desative validação TLS. Se o Android suspender ou matar o aplicativo, as consultas param. Mantenha Termux ativo, considere termux-wake-lock durante o uso e termux-wake-unlock ao concluir, com atenção a bateria e temperatura. Não é um serviço 24/7.
-
-## Segundo celular e hospedagem alternativa
-
-Servidor restrito ao loopback. Para ver a mesma sessão pelo segundo celular, pode-se usar OpenSSH no Termux pela mesma rede privada confiável. No primeiro instale openssh, autentique por chave pública, desabilite senha e só então inicie sshd na porta padrão 8022. No segundo, com cliente SSH e chave autorizada, use `ssh -NT -L 8501:127.0.0.1:8501 -p 8022 USUARIO@IP_PRIVADO_DO_PRIMEIRO`. Abra o mesmo endereço local no segundo. Não exponha a porta HTTP à internet.
-
-Alternativa se o telefone não conseguir manter o processo ativo: servidor Linux próprio com disco persistente, Python 3.10+, usuário dedicado e acesso SSH por chave. Execute o mesmo clone e start.sh na sessão remota, por exemplo em tmux. No Termux use `ssh -NT -L 8501:127.0.0.1:8501 USUARIO@SERVIDOR`. O navegador continua usando localhost. Hospedagem externa e disponibilidade permanente não foram contratadas nem verificadas.
-
-## Atualizar a instalação após o primeiro teste Android
-
-Pare o servidor no Termux com Ctrl+C. Na mesma instalação, execute:
-
-```sh
-cd ~/poly-practice && git pull --ff-only origin bot-v2-development && bash start.sh
-```
-
-Reabra http://127.0.0.1:8501. O banco em ~/.poly-practice permanece no lugar. A revisão adiciona uma tabela de diagnósticos e um índice. Se o intervalo salvo for 8 s, pause e ajuste para 5 s no painel. Consulte [diagnóstico de cotações](ANDROID_DIAGNOSTICS.md). Não apague o banco e não substitua alterações locais à força caso o Git recuse a atualização.
-
-## Atualizar para a Fase 3
-
-A versão anterior passou no teste físico informado pelo usuário com Python 3.14.11, SQLite e túnel SSH. A Fase 3 usa apenas biblioteca padrão e precisa de nova validação física. No primeiro aparelho, pare o servidor com Ctrl+C. O bloco faz uma cópia SQLite privada antes da atualização e interrompe em caso de falha.
+Use este bloco na instalação existente. Ele faz um backup independente do SQLite antes de atualizar. Se ocorrer erro, interrompa e confira a mensagem. Não force a troca de branch nem apague o banco.
 
 ```sh
 cd ~/poly-practice && (
@@ -48,18 +21,89 @@ cd ~/poly-practice && (
   python - <<'PY'
 import sqlite3, pathlib, time
 p = pathlib.Path.home()/".poly-practice"/"practice.sqlite"
-if p.is_file():
-    b = p.with_name("backup-" + str(time.time_ns()) + ".sqlite")
-    with sqlite3.connect(p.as_uri()+"?mode=ro", uri=True) as src, sqlite3.connect(b) as dst:
-        src.backup(dst)
-        if dst.execute("pragma integrity_check").fetchone()[0] != "ok":
-            raise SystemExit("Backup inválido")
-    print(b)
+if not p.is_file():
+    raise SystemExit("Banco esperado ausente. Confira o diretório antes de atualizar.")
+b = p.with_name("backup-" + str(time.time_ns()) + ".sqlite")
+with sqlite3.connect(p.as_uri()+"?mode=ro", uri=True) as src, sqlite3.connect(b) as dst:
+    src.backup(dst)
+    if dst.execute("pragma integrity_check").fetchone()[0] != "ok":
+        raise SystemExit("Backup inválido")
+print(b)
 PY
   git pull --ff-only origin bot-v2-development
-  python -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3
-  bash start.sh
+  pkg install -y openssl-tool
+  bash install.sh
+  python -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server
 )
 ```
 
-Mantenha o túnel atual e recarregue o navegador. Verifique histórico, saldo e modo. Se a configuração anterior tiver outra stake, pause e salve 1. Para apenas coletar, use Pausar. Para simular, use Iniciar. Mantenha a saída experimental desligada no primeiro teste. Veja [Fase 3](PHASE3.md). Não rode uma versão antiga sobre o banco atualizado com vendas.
+O banco continua em ~/.poly-practice/practice.sqlite. Os testes usam diretórios temporários. O teste do supervisor interrompe processos de teste próprios. O motor em PAUSE pode consultar cotações públicas. Não instale requirements-dev.txt no telefone.
+
+### Somente na primeira instalação sem banco anterior
+
+```sh
+pkg update && pkg install -y python git openssl-tool
+cd "$HOME" && git clone --single-branch -b bot-v2-development https://github.com/bkxmathews/Polymarket-Crypto-5Minutes-Trading-Bot.git poly-practice
+cd ~/poly-practice && bash install.sh
+```
+
+## Configurar o acesso uma vez
+
+No aparelho servidor, substitua o endereço caso tenha mudado.
+
+```sh
+cd ~/poly-practice
+bash server.sh setup 192.168.1.8
+```
+
+Digite e confirme uma senha exclusiva de 14 a 128 caracteres. Ela não aparece na tela. Guarde a impressão digital SHA-256 exibida. Sem IP, `bash server.sh setup` seleciona **somente 127.0.0.1**. Cada nova execução de setup troca o certificado e invalida as sessões. Não repita a configuração a cada inicialização.
+
+Para compartilhar o certificado público, execute `termux-setup-storage` se ainda não autorizou o armazenamento. Aguarde a permissão do Android e execute
+
+```sh
+bash server.sh export-ca
+```
+
+1. Abra Downloads e transfira apenas o arquivo **Practice-….crt** que acabou de ser indicado. Use compartilhamento direto entre os dois aparelhos identificados, por exemplo Quick Share. Nunca transfira a pasta privada, server.key, access.json ou os bancos.
+2. No segundo Android procure em Configurações por **Instalar certificado**. Em geral fica em Segurança → Criptografia e credenciais → Instalar certificado → Certificado de CA. Escolha o arquivo transferido. Pode ser necessário desbloquear o aparelho. A instalação concede confiança local a uma autoridade. Só instale a que você gerou e transferiu diretamente. Confira nome e impressão digital com o primeiro aparelho nos detalhes da CA quando disponíveis.
+3. O navegador precisa aceitar as CAs do usuário. Se uma política corporativa impedir o uso, a conexão não foi validada. Não aceite avisos de certificado, não habilite HTTP e não informe senha em página com erro de segurança. A chave da CA é temporária e removida na configuração normal. A chave do servidor fica privada.
+4. Para usar o navegador também no aparelho 1, instale nele a mesma CA e use o endereço configurado. No modo LAN não há um segundo listener localhost. No modo local use https://127.0.0.1:8501.
+
+## Iniciar e manter em segundo plano
+
+No Termux do aparelho 1, após instalar e abrir Termux:Boot, execute
+
+```sh
+cd ~/poly-practice
+bash server.sh enable-boot
+bash server.sh start
+bash server.sh status
+```
+
+O primeiro comando de serviço grava ~/.termux/boot/50-poly-practice. Para usar sem Termux:Boot, pule enable-boot. Start inicia o supervisor separado do terminal. Status mostra as travas, o endereço e as últimas mensagens. Supervisor e processo devem aparecer como True após a inicialização. O navegador confirma a disponibilidade HTTPS.
+
+No aparelho 2, abra **https://192.168.1.8:8501/** com o IP configurado. Entre, confira histórico, saldo e estado. Adicione à tela inicial. Use o mesmo perfil normal do navegador. O relatório está em **https://192.168.1.8:8501/research**. Após sete dias ou logout é necessário entrar de novo. Limpar cookies ou navegar em modo privado também pode encerrar a sessão.
+
+**Ligar o servidor e iniciar operações são ações distintas.** Após interrupção em RUN, o sistema volta em PAUSE e requer Iniciar pelo painel. Encerrado continua encerrado. Emergência exige Desarmar e depois Iniciar. Fechar o navegador ou sair da sessão não para o motor.
+
+### Controles do servidor
+
+|Necessidade|Comando no Termux do servidor|
+|---|---|
+|Verificar|bash server.sh status|
+|Iniciar ou reativar após parada voluntária|bash server.sh start|
+|Parar e impedir que o próximo boot reative o serviço|bash server.sh stop|
+|Desinstalar apenas o script de boot|bash server.sh disable-boot|
+|Executar manualmente em primeiro plano, sem supervisor|bash start.sh|
+|Examinar o histórico do serviço|tail -n 40 ~/.poly-practice/service.log|
+
+Não abra duas instâncias. Não execute o modo manual junto com o supervisionado. Se o IP mudar, a senha for esquecida, o telefone cliente for perdido ou o certificado do servidor se aproximar de 365 dias, pare o serviço, repita setup e export-ca, remova a CA antiga dos aparelhos e instale a nova. Depois use start. O setup não apaga a carteira simulada. Em atualizações comuns com o mesmo IP, basta stop, backup, pull, testes e start.
+
+## Teste físico de aceitação
+
+1. Confirme que o navegador do aparelho 2 abre o painel por HTTPS sem alerta e que uma aba privada não acessa /state ou /research sem login.
+2. Em Pausar, confira o horário das cotações. Feche o navegador, aguarde dois minutos e reabra. Confira se foram gravadas leituras durante a ausência.
+3. Acione emergência intencionalmente, confira o IP e o identificador de auditoria em Logs. Reinicie o aparelho 1 sem usar server.sh stop. Desbloqueie-o uma vez, aguarde o Wi-Fi e abra o favorito no aparelho 2. Confirme o estado de emergência antes de qualquer desarme.
+4. Se não abrir, confira IP, relógio, certificado, isolamento de clientes, permissões de início automático e status no Termux. O supervisor espera a rede com novas tentativas até 60 s entre tentativas. Se o Android encerrou todo o Termux, inicie o serviço manualmente.
+
+Dependendo do fabricante, permita funcionamento em segundo plano e retire restrições de bateria do Termux e de Termux:Boot. Durante testes prolongados, termux-wake-lock pode reduzir suspensão de CPU. Libere com termux-wake-unlock. Monitore consumo, bateria e temperatura. Isso não impede o Android de encerrar processos ou restringir Wi-Fi. O servidor não oferece garantia 24/7.

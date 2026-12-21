@@ -1,6 +1,25 @@
 # Validação integrada V2
 
-Veja os resultados da Fase 3 no final deste documento. As seções anteriores descrevem as versões de referência.
+## Fase 3.1 • servidor Android
+
+Linux Cloud x86_64 com Python 3.12.14, OpenSSL 3.5.7 e diretórios pessoais temporários. O banco físico do usuário não foi acessado. [Relatório e limites](PHASE31.md).
+
+|Verificação|Resultado|
+|---|---|
+|venv/bin/python -m pytest -q|70 testes e três subtestes passaram em 40,23 s|
+|python -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server|45 testes passaram em 13,158 s|
+|python tools/mobile_smoke.py com IP privado da máquina|Chromium 360 × 780, CA confiável em perfil temporário, login HTTPS, abas, configuração, pesquisa, emergência após recarga, pausa, encerramento e logout aprovados|
+|Fechamento do navegador|Três novas decisões registradas e heartbeat avançou com Chromium fechado em PAUSE. Mesmo perfil reabriu autenticado|
+|Certificados|openssl verify -x509_strict aprovado. CA desconhecida e HTTP simples recusados|
+|Resiliência|SIGKILL no filho com estado RUN resultou em PAUSE. Segundo SIGKILL preservou KILL. SIGTERM no supervisor seguido de novo boot conservou KILL. Stop voluntário bloqueou boot. PRAGMA integrity_check retornou ok|
+
+tests/test_server.py cobre falta de login, Host, origem, CSRF, revogação, expiração forçada pelo registro de teste, persistência real do cookie após reinício do processo, limite de tentativas, falso cabeçalho de encaminhamento, distinção de FAIL_SAFE, bloqueio de segunda instância, exportação somente da CA e geração do script de boot. O ensaio de supervisão usa uma cópia descartável com porta livre em vez de 8501. O teste do navegador usa 8501. O teste de origem existente passou a usar uma sessão e token válidos para isolar o motivo da recusa.
+
+Durante a implementação o Chromium devolveu origem nula no formulário com política no-referrer. A política passou a same-origin sem aceitar origem nula. A recusa antes da leitura do corpo também podia encerrar a conexão sem entregar a resposta. A versão final lê até 4096 bytes antes da decisão. Os testes foram repetidos.
+
+Acesso de um segundo aparelho físico, instalação da CA no Android e execução pelo Termux:Boot após reiniciar o aparelho permanecem sem confirmação. Os resultados abaixo são históricos.
+
+## Versões anteriores
 
 Ambiente Linux Cloud, CPython 3.12.14. Nenhum teste com conta, assinatura, transação, POST financeiro ou fundo real. O POST da interface só envia controles para o servidor HTTP local.
 
