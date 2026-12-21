@@ -1,101 +1,167 @@
 import json
 from decimal import Decimal as D
-from .ledger import OPEN,UNIT,event
-from .market import ASSETS,number,require
+from .ledger import OPEN, UNIT, event
+from .market import ASSETS, number, require
 
-DEFAULT=dict(assets=['btc'],stake='1',per_order='1',per_asset='2',total='5',
-             daily='5',drawdown='10',slots=4,spread='0.04',slip='0.02',price='0.65',
-             momentum='0.02',interval=8,overrides={})
-INITIAL=100*UNIT
+DEFAULT = dict(
+    assets=["btc"],
+    stake="1",
+    per_order="1",
+    per_asset="2",
+    total="5",
+    daily="5",
+    drawdown="10",
+    slots=4,
+    spread="0.04",
+    slip="0.02",
+    price="0.65",
+    momentum="0.02",
+    interval=8,
+    overrides={},
+)
+INITIAL = 100 * UNIT
 
 
 def money(raw):
-    value=number(raw,D('.01'),100)*UNIT
-    require(value==int(value),'Precisão inválida')
+    value = number(raw, D(".01"), 100) * UNIT
+    require(value == int(value), "Precisão inválida")
     return int(value)
 
 
 def config(raw):
-    require(type(raw)==dict and raw.keys()<=DEFAULT.keys(),'Configuração desconhecida')
-    c={**DEFAULT,**raw}
-    a=c['assets']
-    require(type(a)==list and a and len(set(a))==len(a) and set(a)<=set(ASSETS),'Ativos inválidos')
-    for k in ['stake','per_order','per_asset','total','daily','drawdown']:
+    require(
+        type(raw) == dict and raw.keys() <= DEFAULT.keys(), "Configuração desconhecida"
+    )
+    c = {**DEFAULT, **raw}
+    a = c["assets"]
+    require(
+        type(a) == list and a and len(set(a)) == len(a) and set(a) <= set(ASSETS),
+        "Ativos inválidos",
+    )
+    for k in ["stake", "per_order", "per_asset", "total", "daily", "drawdown"]:
         money(c[k])
-    require(money(c['stake'])<=money(c['per_order'])<=money(c['per_asset'])<=money(c['total']),'Limites incompatíveis')
-    for k,lo,hi in [('slots',1,20),('interval',4,60)]:
-        require(type(c[k])==int and lo<=c[k]<=hi,'Intervalo ou posições inválidas')
-    for k,hi in [('spread','.2'),('slip','.1'),('price','.99'),('momentum','.5')]:
-        number(c[k],0,D(hi))
-    require(type(c['overrides'])==dict and set(c['overrides'])<=set(ASSETS),'Ajuste por ativo inválido')
-    for val in c['overrides'].values():
-        number(val,D('.001'),D('.5'))
+    require(
+        money(c["stake"])
+        <= money(c["per_order"])
+        <= money(c["per_asset"])
+        <= money(c["total"]),
+        "Limites incompatíveis",
+    )
+    for k, lo, hi in [("slots", 1, 20), ("interval", 4, 60)]:
+        require(
+            type(c[k]) == int and lo <= c[k] <= hi, "Intervalo ou posições inválidas"
+        )
+    for k, hi in [
+        ("spread", ".2"),
+        ("slip", ".1"),
+        ("price", ".99"),
+        ("momentum", ".5"),
+    ]:
+        number(c[k], 0, D(hi))
+    require(
+        type(c["overrides"]) == dict and set(c["overrides"]) <= set(ASSETS),
+        "Ajuste por ativo inválido",
+    )
+    for val in c["overrides"].values():
+        number(val, D(".001"), D(".5"))
     return c
 
 
 def control(db):
-    r=db.execute('select * from control').fetchone()
-    return r['mode'],config(json.loads(r['config'])),r['epoch']
+    r = db.execute("select * from control").fetchone()
+    return r["mode"], config(json.loads(r["config"])), r["epoch"]
 
 
-def command(store,action,settings=None):
+def command(store, action, settings=None):
     with store.tx() as db:
-        mode,c,epoch=control(db)
-        require(action in ('RUN','STOP','KILL','PAUSE','RESET','SAVE'),'Comando inválido')
-        if action=='SAVE':
-            require(mode!='RUN','Pause antes de configurar')
-            c=config(settings)
-        elif action=='RESET':
-            require(mode=='KILL','Sem emergência')
-            mode='STOP'
+        mode, c, epoch = control(db)
+        require(
+            action in ("RUN", "STOP", "KILL", "PAUSE", "RESET", "SAVE"),
+            "Comando inválido",
+        )
+        if action == "SAVE":
+            require(mode != "RUN", "Pause antes de configurar")
+            c = config(settings)
+        elif action == "RESET":
+            require(mode == "KILL", "Sem emergência")
+            mode = "STOP"
         else:
-            require(mode!='KILL' or action=='KILL','Emergência bloqueada')
-            mode=action
-        if mode!='RUN':
-            db.execute("update orders set state='CANCELLED' where state in ('RESERVED','ACK')")
-        db.execute('update control set mode=?,config=?,epoch=?',(mode,json.dumps(c),epoch+1))
-        event(db,action,'Controle de prática')
+            require(mode != "KILL" or action == "KILL", "Emergência bloqueada")
+            mode = action
+        if mode != "RUN":
+            db.execute(
+                "update orders set state='CANCELLED' where state in ('RESERVED','ACK')"
+            )
+        db.execute(
+            "update control set mode=?,config=?,epoch=?",
+            (mode, json.dumps(c), epoch + 1),
+        )
+        event(db, action, "Controle de prática")
 
 
-def account(db,now):
-    capital=peak=INITIAL
-    daily=exposure=slots=loss=worst=0
-    assets={}
-    curve=[INITIAL]
-    for r in db.execute('select * from results order by at,rowid'):
-        capital+=r['pnl']
-        peak=max(peak,capital)
-        worst=max(worst,peak-capital)
-        if r['at']//86400==now//86400:
-            daily+=r['pnl']
-            loss+=max(0,-r['pnl'])
+def account(db, now):
+    capital = peak = INITIAL
+    daily = exposure = slots = loss = worst = 0
+    assets = {}
+    curve = [INITIAL]
+    for r in db.execute("select * from results order by at,rowid"):
+        capital += r["pnl"]
+        peak = max(peak, capital)
+        worst = max(worst, peak - capital)
+        if r["at"] // 86400 == now // 86400:
+            daily += r["pnl"]
+            loss += max(0, -r["pnl"])
         curve.append(capital)
-    for r in db.execute('select * from positions where pnl is null'):
-        size=r['budget'] if r['state'] in OPEN else r['spent']
+    for r in db.execute("select * from positions where pnl is null"):
+        size = r["budget"] if r["state"] in OPEN else r["spent"]
         if size:
-            slots+=1
-            exposure+=size
-            assets[r['asset']]=assets.get(r['asset'],0)+size
-    return dict(cash=capital-exposure,capital=capital,pnl=capital-INITIAL,today=daily,
-                loss=loss,exposure=exposure,slots=slots,assets=assets,dd=peak-capital,
-                worst=worst,curve=curve[-200:])
+            slots += 1
+            exposure += size
+            assets[r["asset"]] = assets.get(r["asset"], 0) + size
+    return dict(
+        cash=capital - exposure,
+        capital=capital,
+        pnl=capital - INITIAL,
+        today=daily,
+        loss=loss,
+        exposure=exposure,
+        slots=slots,
+        assets=assets,
+        dd=peak - capital,
+        worst=worst,
+        curve=curve[-200:],
+    )
 
 
-def validate(db,i,now):
-    mode,c,epoch=control(db)
-    require(mode=='RUN' and i.epoch==epoch,'Prática suspensa')
-    require(not db.execute("select 1 from orders where state='UNKNOWN'").fetchone(),'Reconciliação pendente')
-    m=i.market
-    require(m.asset in c['assets'] and i.token==m.token(i.side) and m.up!=m.down,'Identidade inválida')
-    require(m.start<=i.created<=now<m.start+280 and now-i.created<=3,'Prazo vencido')
-    number(i.cap,D('.000001'),D(str(c['price'])))
-    number(m.fee,0,1)
-    x=i.budget
-    require(type(x)==int and x==money(c['stake']) and x<=money(c['per_order']),'Stake inválida')
-    a=account(db,now)
-    risk=x+a['exposure']
-    require(x<=a['cash'] and risk<=money(c['total']),'Saldo ou exposição')
-    require(x+a['assets'].get(m.asset,0)<=money(c['per_asset']),'Limite por ativo')
-    require(a['slots']<c['slots'],'Sem vagas')
-    require(a['loss']+risk<=money(c['daily']),'Limite diário')
-    require(a['dd']+risk<=money(c['drawdown']),'Drawdown')
+def validate(db, i, now):
+    mode, c, epoch = control(db)
+    require(mode == "RUN" and i.epoch == epoch, "Prática suspensa")
+    require(
+        not db.execute("select 1 from orders where state='UNKNOWN'").fetchone(),
+        "Reconciliação pendente",
+    )
+    m = i.market
+    require(
+        m.asset in c["assets"] and i.token == m.token(i.side) and m.up != m.down,
+        "Identidade inválida",
+    )
+    require(
+        m.start <= i.created <= now < m.start + 280 and now - i.created <= 3,
+        "Prazo vencido",
+    )
+    number(i.cap, D(".000001"), D(str(c["price"])))
+    number(m.fee, 0, 1)
+    x = i.budget
+    require(
+        type(x) == int and x == money(c["stake"]) and x <= money(c["per_order"]),
+        "Stake inválida",
+    )
+    a = account(db, now)
+    risk = x + a["exposure"]
+    require(x <= a["cash"] and risk <= money(c["total"]), "Saldo ou exposição")
+    require(
+        x + a["assets"].get(m.asset, 0) <= money(c["per_asset"]), "Limite por ativo"
+    )
+    require(a["slots"] < c["slots"], "Sem vagas")
+    require(a["loss"] + risk <= money(c["daily"]), "Limite diário")
+    require(a["dd"] + risk <= money(c["drawdown"]), "Drawdown")

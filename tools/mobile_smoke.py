@@ -1,0 +1,51 @@
+"""Optional Chromium smoke test using a temporary home and no browser profile."""
+
+import tempfile, subprocess, time, sys, os
+from playwright.sync_api import sync_playwright
+
+with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
+    env = {
+        "HOME": home,
+        "PATH": os.environ["PATH"],
+        "MARKET_BUY_USD": "-1",
+        "LIVE": "1",
+    }
+    p = subprocess.Popen([sys.executable, "-I", "-S", "run.py"], env=env)
+    try:
+        time.sleep(0.7)
+        assert p.poll() is None
+        browser = pw.chromium.launch(executable_path="/usr/bin/chromium", headless=True)
+        page = browser.new_page(viewport={"width": 360, "height": 780}, is_mobile=True)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto("http://127.0.0.1:8501")
+        page.get_by_text("Encerrado", exact=True).wait_for(timeout=4000)
+        for name in [
+            "Mercados",
+            "Operações",
+            "Desempenho",
+            "Configurações",
+            "Logs",
+            "Painel",
+        ]:
+            page.get_by_text(name, exact=True).click()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (
+                name
+            )
+        page.get_by_text("Parada de emergência").click()
+        page.get_by_text("Emergência", exact=True).wait_for(timeout=3000)
+        page.reload()
+        page.get_by_text("Emergência", exact=True).wait_for(timeout=3000)
+        page.locator("[data-c=RESET]").click()
+        page.get_by_text("Iniciar", exact=True).click()
+        page.get_by_text("Em execução", exact=True).wait_for(timeout=3000)
+        page.get_by_text("Pausar", exact=True).click()
+        page.get_by_text("Pausado", exact=True).wait_for(timeout=3000)
+        page.get_by_text("Encerrar", exact=True).click()
+        page.get_by_text("Encerrado", exact=True).wait_for(timeout=3000)
+        assert not errors, errors
+        print("OK 360px tabs, controls, emergency reload")
+        browser.close()
+    finally:
+        p.terminate()
+        p.wait()

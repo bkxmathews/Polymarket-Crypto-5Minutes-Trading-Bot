@@ -34,7 +34,7 @@ function market(a){
  const t=m.start?Math.max(0,Math.floor(m.start+300-data.now)):0
  return '<div class="card"><div class="row"><h3>'+a.toUpperCase()+'</h3><small>'+(m.online?'● Atual':'○ Sem cotação válida')+' · '+t+'s</small></div>'+
  '<h2>UP '+val(m.up)+'　DOWN '+val(m.down)+'</h2><p><b>'+esc(m.signal)+'</b> · '+esc(m.reason??'Aguardando início')+'</p>'+
- '<p class="sub">Spread '+val(m.spread)+' · Profundidade UP (3 níveis) US$ '+val(m.depth)+'<br>Volume Gamma '+val(m.volume)+' · '+esc(m.ms)+' ms<br>Pressão '+val(m.pressure)+' · Volatilidade '+val(m.volatility)+'<br>Movimento '+val(m.momentum)+' · Equilíbrio '+val(m.breakeven)+'</p></div>'
+ '<p class="sub">Spread '+val(m.spread)+' · Profundidade UP (3 níveis) US$ '+val(m.depth)+'<br>Volume Gamma '+val(m.volume)+' · '+esc(m.ms)+' ms<br>Pressão '+val(m.pressure)+' · Volatilidade '+val(m.volatility)+'<br>Movimento '+val(m.momentum)+' · Equilíbrio '+val(m.breakeven)+'<br>EV/cota '+val(m.expected_per_share)+' · n '+esc(m.samples??0)+(m.exploratory?' · exploratório':'')+'</p></div>'
 }
 function draw(){
  if(!data)return

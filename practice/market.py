@@ -1,4 +1,5 @@
 """Read-only public endpoints. No auth, redirects or order API."""
+
 import json
 import re
 import time
@@ -7,9 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal as D
 
-ASSETS = ('btc','eth','sol','xrp','doge','hype','bnb')
-CLOB = 'https://clob.polymarket.com/'
-GAMMA = 'https://gamma-api.polymarket.com/markets/slug/'
+ASSETS = ("btc", "eth", "sol", "xrp", "doge", "hype", "bnb")
+CLOB = "https://clob.polymarket.com/"
+GAMMA = "https://gamma-api.polymarket.com/markets/slug/"
 
 
 def require(ok, message):
@@ -19,7 +20,10 @@ def require(ok, message):
 
 def number(raw, low=0, high=10**9):
     x = D(str(raw))
-    require(x.is_finite() and low <= x <= high and x.as_tuple().exponent >= -12, 'Número inválido')
+    require(
+        x.is_finite() and low <= x <= high and x.as_tuple().exponent >= -12,
+        "Número inválido",
+    )
     return x
 
 
@@ -29,8 +33,10 @@ class NoRedirect(http.HTTPRedirectHandler):
 
 
 def get(url):
-    require(url.startswith((CLOB,GAMMA)), 'Origem bloqueada')
-    req = http.Request(url, headers={'User-Agent':'PolyPractice/2.0','Cache-Control':'no-cache'})
+    require(url.startswith((CLOB, GAMMA)), "Origem bloqueada")
+    req = http.Request(
+        url, headers={"User-Agent": "PolyPractice/2.0", "Cache-Control": "no-cache"}
+    )
     with http.build_opener(NoRedirect).open(req, timeout=4) as r:
         return json.loads(r.read(2000000), parse_float=D)
 
@@ -46,34 +52,52 @@ class Market:
 
     @property
     def slug(self):
-        return f'{self.asset}-updown-5m-{self.start}'
+        return f"{self.asset}-updown-5m-{self.start}"
 
     def token(self, side):
-        return {'UP':self.up,'DOWN':self.down}[side]
+        return {"UP": self.up, "DOWN": self.down}[side]
 
 
 def array(v):
-    return json.loads(v) if isinstance(v,str) else v
+    return json.loads(v) if isinstance(v, str) else v
 
 
 def contract(m, asset, start):
-    require(asset in ASSETS and start%300 == 0 and m['slug']==f'{asset}-updown-5m-{start}', 'Contrato incorreto')
-    end = datetime.fromisoformat(m['endDate'].replace('Z','+00:00'))
-    require(end.tzinfo and end.timestamp()==start+300, 'Janela incorreta')
-    require(m['active'] is True and m['closed'] is False and m['acceptingOrders'] is True
-            and m['enableOrderBook'] is True and not m.get('archived'), 'Mercado fechado')
-    labels = [x.upper() for x in array(m['outcomes'])]
-    ids = array(m['clobTokenIds'])
-    require(sorted(labels)==['DOWN','UP'] and len(ids)==len(set(ids))==2 and
-            all(re.fullmatch(r'[0-9]{1,80}',x) for x in ids), 'Par inválido')
-    require(re.fullmatch(r'0x[a-fA-F0-9]{64}',m['conditionId']), 'Condição inválida')
-    tokens = dict(zip(labels,ids))
-    if m['feesEnabled'] is False:
+    require(
+        asset in ASSETS
+        and start % 300 == 0
+        and m["slug"] == f"{asset}-updown-5m-{start}",
+        "Contrato incorreto",
+    )
+    end = datetime.fromisoformat(m["endDate"].replace("Z", "+00:00"))
+    require(end.tzinfo and end.timestamp() == start + 300, "Janela incorreta")
+    require(
+        m["active"] is True
+        and m["closed"] is False
+        and m["acceptingOrders"] is True
+        and m["enableOrderBook"] is True
+        and not m.get("archived"),
+        "Mercado fechado",
+    )
+    labels = [x.upper() for x in array(m["outcomes"])]
+    ids = array(m["clobTokenIds"])
+    require(
+        sorted(labels) == ["DOWN", "UP"]
+        and len(ids) == len(set(ids)) == 2
+        and all(re.fullmatch(r"[0-9]{1,80}", x) for x in ids),
+        "Par inválido",
+    )
+    require(re.fullmatch(r"0x[a-fA-F0-9]{64}", m["conditionId"]), "Condição inválida")
+    tokens = dict(zip(labels, ids))
+    if m["feesEnabled"] is False:
         rate = D(0)
     else:
-        require(m['feesEnabled'] is True and m['feeSchedule']['exponent']==1, 'Taxa desconhecida')
-        rate = number(m['feeSchedule']['rate'],0,1)
-    return Market(asset,start,m['conditionId'],tokens['UP'],tokens['DOWN'],rate)
+        require(
+            m["feesEnabled"] is True and m["feeSchedule"]["exponent"] == 1,
+            "Taxa desconhecida",
+        )
+        rate = number(m["feeSchedule"]["rate"], 0, 1)
+    return Market(asset, start, m["conditionId"], tokens["UP"], tokens["DOWN"], rate)
 
 
 @dataclass(frozen=True)
@@ -87,44 +111,74 @@ class Book:
 
     @property
     def mid(self):
-        return (self.asks[0][0]+self.bids[0][0])/2
+        return (self.asks[0][0] + self.bids[0][0]) / 2
 
     @property
     def spread(self):
-        return self.asks[0][0]-self.bids[0][0]
+        return self.asks[0][0] - self.bids[0][0]
 
-    def verify(self,m,side,now):
-        require(self.cid==m.cid and self.token==m.token(side), 'Token incorreto')
-        require(m.start<=now<m.start+300 and m.start<=self.stamp and -1<=now-self.stamp<=8, 'Livro desatualizado')
-        require(self.asks and self.bids and self.spread>0, 'Livro vazio ou cruzado')
+    def verify(self, m, side, now):
+        require(self.cid == m.cid and self.token == m.token(side), "Token incorreto")
+        require(
+            m.start <= now < m.start + 300
+            and m.start <= self.stamp
+            and -1 <= now - self.stamp <= 8,
+            "Livro desatualizado",
+        )
+        require(self.asks and self.bids and self.spread > 0, "Livro vazio ou cruzado")
 
 
-def book(m,side,raw=None,now=None):
+def book(m, side, raw=None, now=None):
     if raw is None:
-        raw=get(CLOB+'book?token_id='+m.token(side))
-    tick=number(raw['tick_size'],D('.000001'),D('.1'))
+        raw = get(CLOB + "book?token_id=" + m.token(side))
+    tick = number(raw["tick_size"], D(".000001"), D(".1"))
+
     def levels(name):
-        rows=[(number(i['price'],tick,1-tick),number(i['size'],D('.000001'))) for i in raw[name]]
-        require(len({p for p,q in rows})==len(rows) and all(p%tick==0 for p,q in rows),'Níveis inválidos')
-        return tuple(sorted(rows, reverse=name=='bids'))
-    b=Book(raw['market'],raw['asset_id'],int(raw['timestamp'])/1000,levels('bids'),levels('asks'),tick)
-    b.verify(m,side,time.time() if now is None else now)
+        rows = [
+            (number(i["price"], tick, 1 - tick), number(i["size"], D(".000001")))
+            for i in raw[name]
+        ]
+        require(
+            len({p for p, q in rows}) == len(rows)
+            and all(p % tick == 0 for p, q in rows),
+            "Níveis inválidos",
+        )
+        return tuple(sorted(rows, reverse=name == "bids"))
+
+    b = Book(
+        raw["market"],
+        raw["asset_id"],
+        int(raw["timestamp"]) / 1000,
+        levels("bids"),
+        levels("asks"),
+        tick,
+    )
+    b.verify(m, side, time.time() if now is None else now)
     return b
 
 
-def discover(asset,now=None):
-    require(asset in ASSETS,'Ativo não suportado')
-    start=int(time.time() if now is None else now)//300*300
-    return contract(get(GAMMA+f'{asset}-updown-5m-{start}'),asset,start)
+def discover(asset, now=None):
+    require(asset in ASSETS, "Ativo não suportado")
+    start = int(time.time() if now is None else now) // 300 * 300
+    return contract(get(GAMMA + f"{asset}-updown-5m-{start}"), asset, start)
 
 
-def winner(m,raw,now):
-    require(raw['condition_id']==m.cid and raw['market_slug']==m.slug,'Resolução divergente')
-    if now<m.start+300 or raw['closed'] is not True:
+def winner(m, raw, now):
+    require(
+        raw["condition_id"] == m.cid and raw["market_slug"] == m.slug,
+        "Resolução divergente",
+    )
+    if now < m.start + 300 or raw["closed"] is not True:
         return None
-    rows=raw['tokens']
-    require(len(rows)==2 and all(type(t['winner']) is bool and
-            m.token(t['outcome'].upper())==t['token_id'] for t in rows)
-            and len({t['token_id'] for t in rows})==2,'Par divergente')
-    winners=[t['outcome'].upper() for t in rows if t['winner']]
-    return winners[0] if len(winners)==1 else None
+    rows = raw["tokens"]
+    require(
+        len(rows) == 2
+        and all(
+            type(t["winner"]) is bool and m.token(t["outcome"].upper()) == t["token_id"]
+            for t in rows
+        )
+        and len({t["token_id"] for t in rows}) == 2,
+        "Par divergente",
+    )
+    winners = [t["outcome"].upper() for t in rows if t["winner"]]
+    return winners[0] if len(winners) == 1 else None
