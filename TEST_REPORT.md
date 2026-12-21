@@ -1,5 +1,33 @@
 # Validação integrada V2
 
+## Fase 4.1 • Resiliência operacional
+
+[Diagnóstico, tempos e limites](PHASE41.md). Ensaios em Linux x86_64 na Cloud, com perfis temporários e sem uso de fundos. Nenhum teste desta fase foi realizado nos celulares.
+
+|Execução|Resultado final|
+|---|---|
+|CPython 3.12.14, ssl OpenSSL 3.5.8, `venv/bin/python -W always::ResourceWarning -m pytest -q`|[100 testes e 3 subtestes passaram em 64,11 s](validation/phase41-pytest.txt)|
+|CPython 3.13.5, ssl OpenSSL 3.5.7, suíte padrão Termux pelo comando abaixo|[75 testes passaram em 37,532 s](validation/phase41-light.txt)|
+|Chromium Linux, perfil de 360 × 780, IPv4 privado e CA temporária, `python -W always::ResourceWarning tools/mobile_smoke.py IP_PRIVADO`|Login, controles, emergência, recarga, pausa, retorno da sessão e logout passaram. Três novas decisões registradas após fechar o navegador.|
+|Supervisor real com perfil descartável no IP privado da Cloud e porta 8501|Start, WATCH_OK, status autenticado com HTTPS em 3 ms em uma leitura, motor em STOP, stop voluntário confirmado. A latência é local e não caracteriza o Android.|
+|Ruff check nos seis arquivos Python da alteração, git diff --check|Sem erros.|
+
+```sh
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience
+```
+
+As duas suítes se sobrepõem. Nenhum ResourceWarning foi emitido nas execuções finais. A mensagem sobre run.py sem argumentos vem do teste de recusa de --live. A execução anterior passou em 64,36 s e 37,243 s. O download adicional de CPython 3.14.10 via uv retornou HTTP 403. Python 3.14.11, OpenSSL 4.1.1, Termux ARM64, suspensão física, DHCP real, consumo de bateria e acesso entre aparelhos permanecem para validação.
+
+### Reproduções em tests/test_resilience.py
+
+- `test_closed_port_live_run_and_wifi_return` fecha o socket em RUN, observa falha de conexão e avanço do motor, simula ausência do IP e verifica recuperação com mesma thread, sessão web, sessão do motor e exclusão mútua.
+- `test_private_probe`, `test_tls_handshake_deadline` e `test_saturation_slow_tls_and_drain` verificam assinatura, recusa sem chave, TLS estrito, prazo de handshake, 16 conexões lentas e liberação de recursos.
+- `test_pending_fill_and_kill` preserva UNKNOWN na troca de interface e verifica um único fill, integridade do SQLite, PAUSE e emergência após dois reinícios.
+- `test_lab_and_market_progress` e `test_outage_not_an_engine_stall` usam dados controlados, mercado fechado e timeouts externos. Confirmam progresso por componente e ausência de reinício por falta de cotação.
+- `test_limits_suspend_and_recovery` testa os contadores, limite temporal, salto de relógio e retorno de rede. `test_unresponsive_subprocess` suspende um filho de teste e verifica escalada para SIGKILL.
+- `test_live_supervisor_hung_http_then_engine` usa processos reais com código de falha apenas na cópia temporária. Na primeira tentativa, sondas de 2 s iniciadas com intervalo de 1 s mantiveram uma requisição de 2,3 s presa durante a drenagem. O processo escalou a recuperação e falhou a expectativa de troca isolada. O ensaio final mantém a proporção dos prazos de produção com intervalo de 1 s, timeout de 0,4 s e bloqueio de 0,6 s. Verifica recuperação do HTTPS sem outro motor. Depois bloqueia o ciclo por 60 s, reduz o limiar de detecção para 3 s, observa HTTPS disponível, falha no encerramento, novo PID, confirmação de serviço e parada voluntária. Os prazos de produção são 5, 2 e 90 s, respectivamente para intervalo, timeout e motor.
+- Os testes anteriores de supervisor também exercitam quedas do filho, KILL persistente, rejeição de RUN, boot bloqueado após stop e integridade das sessões. Nenhum ensaio identifica retrospectivamente a origem física do erro 111.
+
 ## Correção de compatibilidade TLS e SQLite da Fase 4
 
 [Reprodução, ambiente, correção e instruções](ANDROID_TLS_FIX.md). A suíte leve original de 62 testes reproduziu quatro erros e uma falha com um certificado sem AKI. Após a correção, 65 testes leves passaram em cada um dos dois interpretadores Linux, sem avisos de conexão SQLite. A suíte completa passou com 90 testes e três subtestes. A combinação física Python 3.14.11 e OpenSSL 4.1.1 aguarda reteste no aparelho. As seções seguintes são históricas.

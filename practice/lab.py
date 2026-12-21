@@ -12,6 +12,7 @@ from .strategy import audit
 class Lab:
     def __init__(self, store):
         self.store = store
+        self.pulse = None
         self.models = {}
         self.series = {}
         self.tapes = {}
@@ -50,6 +51,8 @@ class Lab:
             if not tape.wake.wait(1):
                 continue
             tape.wake.clear()
+            if self.pulse:
+                self.pulse.beat("refresh:" + m.asset, "PROCESSING")
             try:
                 with self.store.tx(False) as db:
                     mode, c, epoch = control(db)
@@ -67,7 +70,14 @@ class Lab:
                     with self.store.tx() as db:
                         if not tape.closed.is_set() and control(db) == (mode, c, epoch):
                             paper.advance(db, m, books, c, epoch, time.time())
+                if self.pulse:
+                    self.pulse.beat("refresh:" + m.asset, "COMPLETED")
             except Exception as exc:
+                if self.pulse:
+                    self.pulse.beat(
+                        "refresh:" + m.asset,
+                        "EXTERNAL_ERROR" if isinstance(exc, OSError) else "ERROR",
+                    )
                 with tape.lock:
                     tape.errors["refresh"] = type(exc).__name__
             tape.closed.wait(1)

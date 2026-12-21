@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 
 BASE = Path(__file__).resolve().parent
 sys.path.append(str(BASE))
-from practice.access import Access, provision, repair_tls
+from practice import health  # noqa: E402 - isolated interpreter path above
+from practice.access import Access, provision, repair_tls  # noqa: E402
 
 ROOT = Path.home() / ".poly-practice"
 STOP = ROOT / "disabled"
@@ -46,6 +47,63 @@ def busy(path):
     return False
 
 
+def terminate(child, timeout=12):
+    if child.poll() is not None:
+        return
+    child.terminate()
+    try:
+        child.wait(timeout)
+    except subprocess.TimeoutExpired:
+        log("STOP_TIMEOUT · SIGKILL")
+        child.kill()
+        try:
+            child.wait(3)
+        except subprocess.TimeoutExpired:
+            log("REAP_FAILED · reinício bloqueado")
+            raise
+
+
+def monitor(child, probe, stopping):
+    watch = health.Watch()
+    due = time.monotonic() + health.CHECK
+    previous = None
+    last_progress = "no_report"
+    while child.poll() is None and not stopping():
+        if time.monotonic() < due:
+            time.sleep(0.25)
+            continue
+        due = time.monotonic() + health.CHECK
+        report = None
+        available = health.local_ip(probe.address)
+        if available:
+            try:
+                report = probe.check()
+                if report["pid"] != child.pid:
+                    raise ValueError("PID divergente")
+                beats = report["beats"]
+                last_progress = (
+                    f"mode={report['mode']} generation={report['generation']} ms={report['ms']} "
+                    + " ".join(
+                        f"{k}={v['state']}/{v['age']}s"
+                        for k, v in sorted(beats.items())
+                    )
+                )
+            except Exception as exc:
+                report = None
+                log("PROBE_FAILURE " + health.error(exc))
+        action = watch.evaluate(time.time(), available, report)
+        if action != previous or action in ("STALLED", "RESTART", "REBIND"):
+            log(
+                f"WATCH_{action} pid={child.pid} failures={watch.failures} stalled={watch.stalled} last={last_progress}"
+            )
+        previous = action
+        if action == "REBIND":
+            child.send_signal(signal.SIGUSR1)
+        elif action == "RESTART":
+            return True
+    return False
+
+
 def supervise():
     guard = lock(LOCK)
     if not guard:
@@ -66,28 +124,40 @@ def supervise():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     backoff = 1
+    probe = health.Probe(ROOT, Access(ROOT), 8501)
+    budget = health.Window(4, 600)
+    offline = False
     log("SUPERVISOR_START")
     while not stopping():
         if busy(ROOT / "worker.lock"):
             log("WORKER_PRESENT · aguardando liberação do banco")
             time.sleep(2)
             continue
+        if not health.local_ip(probe.address):
+            if not offline:
+                log("WAIT_CONFIGURED_IP")
+            offline = True
+            time.sleep(2)
+            continue
+        if offline:
+            log("CONFIGURED_IP_RETURNED")
+        offline = False
         started = time.monotonic()
         child = subprocess.Popen(PYTHON + [str(BASE / "run.py")])
         log(f"WORKER_START pid={child.pid}")
-        while child.poll() is None and not stopping():
-            time.sleep(0.3)
-        if stopping() and child.poll() is None:
-            child.terminate()
-            try:
-                child.wait(25)
-            except subprocess.TimeoutExpired:
-                log("STOP_TIMEOUT")
-                child.kill()
-                child.wait()
-        if child.returncode == 0 or stopping():
+        try:
+            restart = monitor(child, probe, stopping)
+        except Exception as exc:
+            log("MONITOR_ERROR " + health.error(exc))
+            restart = True
+        finally:
+            terminate(child)
+        if (child.returncode == 0 and not restart) or stopping():
             reason = "VOLUNTARY_STOP" if STOP.exists() else "PROCESS_EXIT"
             log(f"{reason} code={child.returncode} signal={stopping_signal}")
+            break
+        if not budget.take(time.monotonic()):
+            log("RESTART_LIMIT · 4 em 600s · verifique antes de iniciar")
             break
         if time.monotonic() - started > 60:
             backoff = 1
@@ -98,6 +168,7 @@ def supervise():
             time.sleep(0.25)
         backoff = min(60, backoff * 2)
     log("SUPERVISOR_EXIT")
+    guard.close()
 
 
 def main(args):
@@ -170,7 +241,33 @@ def main(args):
     if action == "status":
         print("Supervisor", busy(LOCK), "· processo", busy(ROOT / "worker.lock"))
         if (ROOT / "access.json").exists():
-            print("https://" + Access(ROOT).address + ":8501")
+            try:
+                access = Access(ROOT)
+                print("https://" + access.address + ":8501")
+                if not health.local_ip(access.address):
+                    print("IP configurado ausente · aguardando rede")
+                elif busy(ROOT / "worker.lock"):
+                    report = health.Probe(ROOT, access, 8501).check()
+                    print(
+                        "HTTPS confirmado",
+                        report["ms"],
+                        "ms · PID",
+                        report["pid"],
+                        "· geração",
+                        report["generation"],
+                        "· modo",
+                        report["mode"],
+                    )
+                    for name, beat in sorted(report["beats"].items()):
+                        print(name, beat["state"], beat["age"], "s")
+                    if report["beats"]["engine"]["age"] > health.STALL:
+                        print("ALERTA · motor sem progresso")
+                    if not any(k.startswith("lab:") for k in report["beats"]):
+                        print("Laboratório sem amostra nesta execução")
+                else:
+                    print("HTTPS sem processo local")
+            except Exception as exc:
+                print("HTTPS não confirmado", health.error(exc))
         if LOG.exists():
             with LOG.open("rb") as f:
                 f.seek(max(0, LOG.stat().st_size - 2048))

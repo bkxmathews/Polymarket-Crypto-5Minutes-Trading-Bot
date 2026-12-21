@@ -1,8 +1,9 @@
 """Single-user HTTPS dashboard, separate worker and emergency control."""
 
 import json
+import socket
+from . import health
 import secrets
-import ssl
 import signal
 from http.cookies import SimpleCookie, CookieError
 from urllib.parse import parse_qs
@@ -159,6 +160,23 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send({}, 403)
+        if self.path == "/health":
+            srv = self.server
+            token = self.headers.get("X-Practice-Probe")
+            if self.client_address[0] != srv.server_address[0] or not health.authorized(
+                srv.secret, token
+            ):
+                return self.send({}, 403)
+            with srv.access.tx() as db:
+                db.execute("select 1 from sessions limit 1").fetchone()
+            with srv.store.tx(False) as db:
+                mode = control(db)[0]
+            srv.pulse.beat("https", "RESPONDING")
+            report = srv.pulse.snapshot()
+            report.update(
+                nonce=token.split(".")[1], mode=mode, generation=srv.generation
+            )
+            return self.send(report)
         session = self.session()
         if not session:
             if self.path == "/":
@@ -192,6 +210,7 @@ class Handler(BaseHTTPRequestHandler):
             require(0 < length <= 4096, "Tamanho inválido")
             body = self.rfile.read(length)
             require(len(body) == length, "Corpo incompleto")
+            require(not self.server.retired.is_set(), "Interface encerrada")
             if not self.local() or self.headers.get_all("Origin") != [
                 "https://" + self.headers["Host"]
             ]:
@@ -246,36 +265,107 @@ class Handler(BaseHTTPRequestHandler):
             self.server.wake.set()
         except Exception as e:
             return self.send(
-                dict(error=str(e) if type(e) == ValueError else "Comando recusado"), 400
+                dict(error=str(e) if type(e) is ValueError else "Comando recusado"), 400
             )
         self.send({"ok": True})
 
 
+class Retired(Exception):
+    pass
+
+
 class SecureServer(ThreadingHTTPServer):
-    # A stalled TLS handshake must not block the accept loop or the worker.
+    request_queue_size = 32
+    daemon_threads = True
+    block_on_close = False
+
+    def __init__(self, *args):
+        self.retired = threading.Event()
+        self.active = {}
+        self.guard = threading.Lock()
+        self.slots = threading.BoundedSemaphore(16)
+        self.generation = 1
+        self.last_warning = {}
+        super().__init__(*args)
+        self.socket.setblocking(False)
+
+    def server_bind(self):
+        # HTTPServer normally calls getfqdn here. Never wait for DNS to rebind a local IP.
+        from socketserver import TCPServer
+
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+    def warning(self, kind, detail):
+        now = time.monotonic()
+        if now - self.last_warning.get(kind, -100) > 10:
+            self.last_warning[kind] = now
+            health.log(self.root, kind, detail)
+
+    def get_request(self):
+        try:
+            return super().get_request()
+        except BlockingIOError:
+            raise
+        except OSError as exc:
+            self.warning("ACCEPT_ERROR", health.error(exc))
+            self.retired.wait(0.05)
+            raise
+
+    def handle_error(self, request, client_address):
+        import sys
+
+        self.warning("REQUEST_ERROR", health.error(sys.exc_info()[1]))
+
     def process_request(self, request, address):
-        if not self.slots.acquire(False):
+        if self.retired.is_set() or not self.slots.acquire(False):
+            self.warning("HTTPS_BUSY", "limit=16 or retiring")
             return self.shutdown_request(request)
+        with self.guard:
+            self.active[request] = (request, time.monotonic())
         try:
             super().process_request(request, address)
         except BaseException:
-            self.slots.release()
+            self.release(request)
             raise
+
+    def release(self, request):
+        request.close()
+        with self.guard:
+            self.active.pop(request, None)
+        self.slots.release()
 
     def process_request_thread(self, request, address):
         try:
-            request.settimeout(5)
-            with self.access.tls.wrap_socket(request, server_side=True) as tls:
-                self.finish_request(tls, address)
-        except (ssl.SSLError, OSError):
-            pass
+            request.settimeout(3)
+            with self.access.tls.wrap_socket(
+                request, server_side=True, do_handshake_on_connect=False
+            ) as tls:
+                with self.guard:
+                    self.active[request] = (tls, time.monotonic())
+                if not self.retired.is_set():
+                    tls.do_handshake()
+                    self.finish_request(tls, address)
+        except OSError as exc:
+            self.warning("TLS_OR_CLIENT_ERROR", health.error(exc))
+        except Exception:
+            self.handle_error(request, address)
         finally:
-            request.close()
-            self.slots.release()
+            self.release(request)
+
+    def expire(self):
+        with self.guard:
+            clients = list(self.active.values())
+        for sock, started in clients:
+            if self.retired.is_set() or time.monotonic() - started > 12:
+                health.disconnect(sock)
+        return len(clients)
 
     def service_actions(self):
-        if not self.worker.is_alive() and not self.done.is_set():
-            raise RuntimeError("Motor interrompido")
+        if self.retired.is_set():
+            raise Retired()
+        self.expire()
+        self.pulse.beat("interface", "ACCEPT_LOOP")
 
 
 def start_server(root, port=8501):
@@ -300,10 +390,12 @@ def start_server(root, port=8501):
     except BaseException:
         lock.close()
         raise
-    server.slots = threading.BoundedSemaphore(16)
+    server.root = root
     server.access = access
     server.lock_file = lock
     try:
+        server.secret = health.key(root)
+        server.pulse = health.Pulse()
         server.store = Ledger(root / "practice.sqlite")
         server.store.recover()
         with server.store.tx() as db:
@@ -314,31 +406,186 @@ def start_server(root, port=8501):
         raise
     server.wake = threading.Event()
     server.done = threading.Event()
+    engine = Engine(server.store)
+    engine.pulse = server.pulse
+    engine.lab.pulse = server.pulse
     server.worker = threading.Thread(
-        target=Engine(server.store).loop, args=(server.wake, server.done), daemon=True
+        target=engine.loop, args=(server.wake, server.done), daemon=True
     )
     server.worker.start()
     return server
 
 
-def serve():
-    server = start_server(Path.home() / ".poly-practice")
-    print("Prática · https://" + server.access.address + ":8501", flush=True)
+class Runtime:
+    """Own the single engine independently of replaceable HTTPS listeners."""
 
-    def terminate(*args):
-        raise KeyboardInterrupt
+    def __init__(self, server):
+        self.server = server
+        self.address = server.server_address
+        self.repair = threading.Event()
+        self.budget = health.Window(3, 300)
+        self.retry = 0
+        self.delay = 1
+        self.offline = False
+        self.launch()
 
-    signal.signal(signal.SIGTERM, terminate)
-    reason = "Falha técnica"
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        reason = "Encerramento solicitado"
-    finally:
-        server.done.set()
-        server.wake.set()
-        server.server_close()
-        server.worker.join()
-        with server.store.tx() as db:
+    def launch(self):
+        def listen(s):
+            try:
+                s.serve_forever(0.25)
+            except Retired:
+                pass
+            except Exception as exc:
+                health.log(s.root, "LISTENER_ERROR", health.error(exc))
+            finally:
+                health.log(
+                    s.root,
+                    "LISTENER_EXIT",
+                    f"generation={s.generation} retiring={s.retired.is_set()}",
+                )
+
+        self.listener = threading.Thread(
+            target=listen, args=(self.server,), daemon=True
+        )
+        self.listener.start()
+        health.log(
+            self.server.root, "LISTENER_START", f"generation={self.server.generation}"
+        )
+
+    def retire(self):
+        s = self.server
+        s.retired.set()
+        s.expire()
+        self.listener.join(1)
+        s.server_close()
+        deadline = time.monotonic() + 1
+        while s.expire() and time.monotonic() < deadline:
+            time.sleep(0.025)
+        if self.listener.is_alive() or s.expire():
+            raise TimeoutError("Interface não encerrou")
+
+    def tick(self):
+        old = self.server
+        if not old.worker.is_alive():
+            health.log(old.root, "ENGINE_EXIT")
+            raise RuntimeError("Motor interrompido")
+        if time.monotonic() < self.retry:
+            return
+        try:
+            listening = old.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
+        except OSError:
+            listening = False
+        if (
+            self.listener.is_alive()
+            and listening
+            and not self.repair.is_set()
+            and not old.retired.is_set()
+        ):
+            return
+        if not health.local_ip(self.address[0]):
+            if not self.offline:
+                health.log(old.root, "LISTENER_WAIT_IP")
+            self.offline = True
+            self.retry = time.monotonic() + 2
+            return
+        self.offline = False
+        if not old.retired.is_set():
+            health.log(
+                old.root,
+                "LISTENER_LOST",
+                f"alive={self.listener.is_alive()} listening={listening} requested={self.repair.is_set()} active={len(old.active)}",
+            )
+            self.retire()
+        if not self.budget.take(time.monotonic()):
+            health.log(old.root, "LISTENER_LIMIT")
+            raise RuntimeError("Limite de recuperações")
+        self.repair.clear()
+        try:
+            new = SecureServer(self.address, Handler)
+        except OSError as exc:
+            health.log(old.root, "BIND_FAILURE", health.error(exc))
+            self.retry = time.monotonic() + self.delay
+            self.delay = min(30, 2 * self.delay)
+            return
+        for attr in (
+            "root",
+            "access",
+            "secret",
+            "pulse",
+            "store",
+            "lock_file",
+            "wake",
+            "done",
+            "worker",
+        ):
+            setattr(new, attr, getattr(old, attr))
+        new.generation = old.generation + 1
+        self.server = new
+        self.launch()
+        self.delay = 1
+        health.log(old.root, "LISTENER_RECOVERED", f"generation={new.generation}")
+
+    def close(self, reason, timeout=5):
+        s = self.server
+        s.done.set()
+        s.wake.set()
+        try:
+            self.retire()
+        finally:
+            s.worker.join(timeout)
+        if s.worker.is_alive():
+            raise TimeoutError("Motor não encerrou")
+        with s.store.tx() as db:
             event(db, "SERVER_EXIT", reason)
-        server.lock_file.close()
+        s.lock_file.close()
+
+
+def serve():
+    root = Path.home() / ".poly-practice"
+    stopping = False
+    repair = False
+
+    def stop(*args):
+        nonlocal stopping
+        stopping = True
+
+    def request_repair(*args):
+        nonlocal repair
+        repair = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    if hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, request_repair)
+    runtime = Runtime(start_server(root))
+    print("Prática · https://" + runtime.server.access.address + ":8501", flush=True)
+    reason = "Falha técnica"
+
+    def abort():
+        try:
+            health.log(root, "SHUTDOWN_TIMEOUT")
+        finally:
+            os._exit(70)
+
+    try:
+        while not stopping:
+            if repair:
+                repair = False
+                runtime.repair.set()
+            runtime.tick()
+            time.sleep(0.25)
+        reason = "Encerramento solicitado"
+    except Exception as exc:
+        health.log(root, "RUNTIME_FAILURE", health.error(exc))
+        raise
+    finally:
+        timer = threading.Timer(10, abort)
+        timer.daemon = True
+        timer.start()
+        health.log(root, "SERVER_EXIT", reason)
+        try:
+            runtime.close(reason)
+        except Exception as exc:
+            health.log(root, "SHUTDOWN_FAILURE", health.error(exc))
+            os._exit(70)
+        timer.cancel()

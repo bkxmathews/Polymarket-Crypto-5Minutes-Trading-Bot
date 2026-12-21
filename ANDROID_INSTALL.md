@@ -1,6 +1,20 @@
-# Android • servidor de prática 3.1
+# Android • servidor de prática 4.1
 
 O aparelho 1 executa Termux, Python e o banco privado. O aparelho 2 só precisa do navegador após instalar uma vez o certificado público. A senha é exclusiva do painel. Nunca use senha financeira, frase de recuperação ou chave de carteira.
+
+## Fase 4.1
+
+Para atualizar o servidor em df18559, use `cd ~/poly-practice && bash server.sh stop`. Confirme “Serviço parado”. Se o processo antigo ainda estiver ativo, não inicie uma segunda cópia. Siga o [bloco de backup, pull e testes](#atualização-termux-com-backup). Depois execute o bloco abaixo.
+
+```sh
+cd ~/poly-practice &&
+git rev-parse HEAD &&
+bash server.sh start &&
+sleep 7 &&
+bash server.sh status
+```
+
+Confira HTTPS confirmado e o modo. Abra o mesmo endereço no segundo Android. Não repita setup ou repair-tls em um perfil válido. A interface pode ser recuperada sem interromper RUN. Após reinício do motor confira PAUSE ou o estado anterior de segurança. Não rearme uma emergência para testar. Consulte o [guia de diagnóstico e limites do Android](PHASE41.md).
 
 ## Correção TLS para instalações da Fase 4
 
@@ -11,11 +25,11 @@ Para atualizar a partir de 1c510c3, confira o relógio automático e o IP do ser
 ```sh
 cd ~/poly-practice &&
 bash install.sh &&
-python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 &&
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience &&
 bash server.sh repair-tls
 ```
 
-A suíte agora contém 65 testes. Os certificados dos testes são temporários. A falha anterior dos testes, por si só, não indica que o certificado instalado precise ser trocado.
+A suíte agora contém 75 testes. Os certificados dos testes são temporários. A falha anterior dos testes, por si só, não indica que o certificado instalado precise ser trocado.
 
 - **TLS estrito válido** significa que o perfil existente foi preservado. Não reinstale a CA.
 - **Nova CA** significa que a cadeia anterior era incompatível ou incompleta. Execute `bash server.sh export-ca` e [transfira e instale apenas o novo certificado público](#configurar-o-acesso-uma-vez). Confira a impressão digital e remova a CA antiga dos aparelhos que a instalaram. O nome do novo arquivo é diferente. O IP, a senha, as sessões válidas e o histórico são preservados. Não ignore avisos TLS.
@@ -56,7 +70,7 @@ PY
   git pull --ff-only origin bot-v2-development
   pkg install -y openssl-tool
   bash install.sh
-  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4
+  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience
 )
 ```
 
@@ -103,7 +117,7 @@ bash server.sh start
 bash server.sh status
 ```
 
-O primeiro comando de serviço grava ~/.termux/boot/50-poly-practice. Para usar sem Termux:Boot, pule enable-boot. Start inicia o supervisor separado do terminal. Status mostra as travas, o endereço e as últimas mensagens. Supervisor e processo devem aparecer como True após a inicialização. O navegador confirma a disponibilidade HTTPS.
+O primeiro comando de serviço grava ~/.termux/boot/50-poly-practice. Para usar sem Termux:Boot, pule enable-boot. Start inicia o supervisor separado do terminal. Status mostra as travas, o endereço e as últimas mensagens. Supervisor e processo devem aparecer como True após a inicialização. Status também testa HTTPS local com autenticação independente. Confira o acesso pelo navegador do outro celular.
 
 No aparelho 2, abra **https://192.168.1.8:8501/** com o IP configurado. Entre, confira histórico, saldo e estado. Adicione à tela inicial. Use o mesmo perfil normal do navegador. O relatório está em **https://192.168.1.8:8501/research**. Após sete dias ou logout é necessário entrar de novo. Limpar cookies ou navegar em modo privado também pode encerrar a sessão.
 
@@ -127,7 +141,7 @@ Não abra duas instâncias. Não execute o modo manual junto com o supervisionad
 1. Confirme que o navegador do aparelho 2 abre o painel por HTTPS sem alerta e que uma aba privada não acessa /state ou /research sem login.
 2. Em Pausar, confira o horário das cotações. Feche o navegador, aguarde dois minutos e reabra. Confira se foram gravadas leituras durante a ausência.
 3. Acione emergência intencionalmente, confira o IP e o identificador de auditoria em Logs. Reinicie o aparelho 1 sem usar server.sh stop. Desbloqueie-o uma vez, aguarde o Wi-Fi e abra o favorito no aparelho 2. Confirme o estado de emergência antes de qualquer desarme.
-4. Se não abrir, confira IP, relógio, certificado, isolamento de clientes, permissões de início automático e status no Termux. O supervisor espera a rede com novas tentativas até 60 s entre tentativas. Se o Android encerrou todo o Termux, inicie o serviço manualmente.
+4. Se não abrir, confira IP, relógio, certificado, isolamento de clientes, permissões de início automático e status no Termux. O supervisor aguarda o IP configurado e limita os reinícios técnicos. Se o Android encerrou todo o Termux, inicie o serviço manualmente.
 
 Dependendo do fabricante, permita funcionamento em segundo plano e retire restrições de bateria do Termux e de Termux:Boot. Durante testes prolongados, termux-wake-lock pode reduzir suspensão de CPU. Libere com termux-wake-unlock. Monitore consumo, bateria e temperatura. Isso não impede o Android de encerrar processos ou restringir Wi-Fi. O servidor não oferece garantia 24/7.
 

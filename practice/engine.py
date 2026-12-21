@@ -92,6 +92,7 @@ def confirm_pair(m, up, down, c, data):
 
 class Engine:
     def __init__(self, store):
+        self.pulse = None
         from .lab import Lab
 
         self.lab = Lab(store)
@@ -128,6 +129,9 @@ class Engine:
         )
         oid = None
         sample = None
+        market_state = "ONLINE"
+        if self.pulse:
+            self.pulse.beat("market:" + a, "FETCHING")
         clock = time.monotonic()
         if a in self.last_scan:
             data["period"] = round(clock - self.last_scan[a], 3)
@@ -346,6 +350,14 @@ class Engine:
         except sqlite3.DatabaseError:
             raise
         except Exception as e:
+            if getattr(e, "code", None) == 404 or str(e) == "Mercado fechado":
+                market_state = "NO_MARKET"
+            elif isinstance(e, OSError):
+                market_state = "EXTERNAL_ERROR"
+            elif isinstance(e, (ValueError, KeyError)):
+                market_state = "VETO" if data.get("online") else "INVALID_DATA"
+            else:
+                market_state = "INTERNAL_ERROR"
             if oid:
                 self.store.cancel(oid, reason(e))
             data["reason"] = reason(e)
@@ -355,12 +367,22 @@ class Engine:
             # Never append invalid quotes. Valid observations age out naturally.
         data["ms"] = round((time.monotonic() - clock) * 1000)
         self.save(a, data)
+        if self.pulse:
+            self.pulse.beat("market:" + a, market_state)
         if sample:
+            if self.pulse:
+                self.pulse.beat("lab:" + a, "PROCESSING")
             try:
                 self.lab.process(
                     *sample, not needs_confirmation or bool(data.get("confirmed"))
                 )
+                if self.pulse:
+                    self.pulse.beat("lab:" + a, "COMPLETED")
             except Exception as exc:
+                if self.pulse:
+                    self.pulse.beat(
+                        "lab:" + a, "VETO" if isinstance(exc, ValueError) else "ERROR"
+                    )
                 with self.store.tx() as db:
                     event(db, "LAB_VETO", a + " " + reason(exc))
 
@@ -473,6 +495,8 @@ class Engine:
                 "update sessions set heartbeat=?,latency=? where id=?",
                 (time.time(), time.time() - now, self.session),
             )
+        if self.pulse:
+            self.pulse.cycle(mode)
         return c["interval"] if mode in ("RUN", "PAUSE") else 2
 
     def loop(self, wake, done):
