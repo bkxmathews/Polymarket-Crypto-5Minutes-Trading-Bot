@@ -1,0 +1,8 @@
+httpx==0.28.1
+loguru==0.7.3
+nautilus_trader==1.226.0
+pytest==9.0.2
+python-dotenv==1.2.1
+rich==14.3.2
+typer==0.23.1
+websockets==15.0.1

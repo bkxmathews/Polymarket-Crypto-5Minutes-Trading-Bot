@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from easy_app.config import PROJECT_ROOT
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 LOG_PATH = PROJECT_ROOT / "log.txt"
 PAPER_PATH = PROJECT_ROOT / "paper_trades.json"

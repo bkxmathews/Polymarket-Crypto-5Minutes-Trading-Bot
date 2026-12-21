@@ -88,7 +88,7 @@ async def test_signal_processors():
         if signal:
             console.print(" [green]✓ Divergence detected![/green]")
             console.print(f"  Direction: {signal.direction.value}")
-            console.print(f"  Divergence: {signal.metadata['divergence_pct']:.2%}")
+            console.print(f"  Spot momentum: {signal.metadata['spot_momentum']:.2%}")
         else:
             console.print(" [yellow]⚠ No divergence detected[/yellow]")
         
@@ -277,7 +277,7 @@ async def run_all_tests():
 
 
 @app.command()
-def test(
+def cli(
     component: str = typer.Option(
         "all",
         "--component",

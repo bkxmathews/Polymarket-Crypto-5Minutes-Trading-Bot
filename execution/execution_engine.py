@@ -101,7 +101,9 @@ class ExecutionEngine:
             dry_run: If True, simulate orders (no real trading)
         """
         self.risk_engine = risk_engine or get_risk_engine()
-        self.dry_run = dry_run
+        if dry_run is not True:
+            raise ValueError("Practice only")
+        self.dry_run = True
         
         # Order tracking
         self._orders: Dict[str, Order] = {}
@@ -256,36 +258,7 @@ class ExecutionEngine:
             f"{side.value.upper()} ${size:.2f}"
         )
         
-        # In live mode, submit to Polymarket via Nautilus
-        if not self.dry_run:
-            try:
-                from execution.nautilus_polymarket_integration import get_polymarket_integration
-                
-                integration = get_polymarket_integration(simulation_mode=False)
-                
-                # Place order via Nautilus
-                order_id_poly = await integration.place_market_order(
-                    side=side.value,
-                    size_usd=size,
-                    metadata=metadata,
-                )
-                
-                if order_id_poly:
-                    order.status = OrderStatus.SUBMITTED
-                    order.metadata["polymarket_order_id"] = order_id_poly
-                    logger.info(f"Order submitted to Polymarket: {order_id_poly}")
-                else:
-                    order.status = OrderStatus.REJECTED
-                    logger.error("Polymarket order submission failed")
-                    return None
-                    
-            except Exception as e:
-                logger.error(f"Failed to submit to Polymarket: {e}")
-                order.status = OrderStatus.REJECTED
-                return None
-        else:
-            order.status = OrderStatus.SUBMITTED
-        
+        order.status = OrderStatus.SUBMITTED
         return order
     
     async def _simulate_fill(

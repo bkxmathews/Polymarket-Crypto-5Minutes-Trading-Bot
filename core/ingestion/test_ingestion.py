@@ -308,7 +308,7 @@ async def run_all_tests():
 
 
 @app.command()
-def test(
+def cli(
     component: str = typer.Option(
         "all",
         "--component",

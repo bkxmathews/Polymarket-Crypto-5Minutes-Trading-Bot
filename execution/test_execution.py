@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from execution.risk_engine import get_risk_engine, RiskLimits
 from execution.execution_engine import get_execution_engine
-from execution.polymarket_client import get_polymarket_client
+
 from core.strategy_brain.signal_processors.base_processor import SignalDirection
 
 app = typer.Typer()
@@ -46,7 +46,7 @@ async def test_risk_engine():
         
         # Valid position
         is_valid, error = risk.validate_new_position(
-            size=Decimal("50.0"),
+            size=Decimal("1.0"),
             direction="long",
             current_price=Decimal("65000"),
         )
@@ -90,7 +90,7 @@ async def test_risk_engine():
         
         risk.add_position(
             position_id="test_pos_1",
-            size=Decimal("50.0"),
+            size=Decimal("1.0"),
             entry_price=Decimal("65000"),
             direction="long",
             stop_loss=Decimal("58500"),  # -10%
@@ -211,47 +211,10 @@ async def test_execution_engine():
 
 
 async def test_polymarket_client():
-    """Test Polymarket client placeholder."""
-    console.print("\n[cyan]═══ Testing Polymarket Client ═══[/cyan]")
-    
-    try:
-        client = get_polymarket_client()
-        
-        # Test connection
-        console.print("Connecting to Polymarket...", end="")
-        connected = await client.connect()
-        
-        if connected:
-            console.print(" [green]✓ Connected (placeholder)[/green]")
-        else:
-            console.print(" [red]✗ Connection failed[/red]")
-            return False
-        
-        # Test price fetch
-        console.print("Fetching market price...", end="")
-        price = await client.get_market_price("btc_market_test")
-        
-        if price:
-            console.print(f" [green]✓ Price: {price:.4f}[/green]")
-        
-        # Test balance
-        console.print("Getting balance...", end="")
-        balance = await client.get_balance()
-        
-        if balance:
-            console.print(f" [green]✓ USDC: ${balance['USDC']:,.2f}[/green]")
-        
-        await client.disconnect()
-        
-        console.print("\n[green]✓ Polymarket Client - Tests passed![/green]")
-        console.print("[yellow]Note: This is a placeholder. Real Polymarket integration requires API setup.[/yellow]")
-        return True
-        
-    except Exception as e:
-        console.print(f"\n[red]Error testing Polymarket client: {e}[/red]")
-        import traceback
-        traceback.print_exc()
-        return False
+    # No authenticated client exists in practice. Test public contract offline.
+    from practice.market import contract
+    from tests.samples import gamma
+    return contract(gamma(), 'btc', 300).up == '11'
 
 
 async def run_all_tests():
@@ -302,7 +265,7 @@ async def run_all_tests():
 
 
 @app.command()
-def test(
+def cli(
     component: str = typer.Option(
         "all",
         "--component",

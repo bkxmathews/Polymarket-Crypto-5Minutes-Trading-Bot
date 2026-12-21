@@ -111,7 +111,7 @@ class RiskEngine:
             (is_valid, error_message)
         """
         # Check position size limit ($1 max)
-        if size > self.limits.max_position_size:
+        if not size.is_finite() or size <= 0 or size > self.limits.max_position_size:
             return False, f"Position size ${size} exceeds max ${self.limits.max_position_size}"
         
         # Check max positions
@@ -128,7 +128,7 @@ class RiskEngine:
             )
         
         # Check daily loss limit
-        if self._daily_pnl < -self.limits.max_loss_per_day:
+        if self._daily_pnl <= -self.limits.max_loss_per_day:
             return False, f"Daily loss limit reached (${abs(self._daily_pnl)})"
         
         # Check drawdown
