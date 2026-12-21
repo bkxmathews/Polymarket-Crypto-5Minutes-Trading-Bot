@@ -2,6 +2,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+from contextlib import closing
 import re
 import secrets
 import signal
@@ -16,13 +17,14 @@ import unittest
 from urllib.parse import urlencode
 from unittest.mock import patch
 
-from practice.access import Access, provision, host, TTL
+from practice.access import Access, provision, host, repair_tls, TTL
 from practice.web import start_server
 
 
 class Browser:
     def __init__(self, ca, port):
         self.ctx = ssl.create_default_context(cafile=str(ca))
+        self.ctx.verify_flags |= ssl.VERIFY_X509_STRICT
         self.port = port
         self.origin = f"https://127.0.0.1:{port}"
         self.cookie = ""
@@ -197,6 +199,151 @@ class Security(unittest.TestCase):
         self.assertEqual(host("192.168.5.6"), "192.168.5.6")
 
 
+class Compatibility(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.root = self.home / ".poly-practice"
+        self.pw = secrets.token_urlsafe(20)
+        self.ca = provision(self.root, self.pw, "192.168.25.12")
+
+    def test_explicit_identifiers_and_strict_ip(self):
+        leaf = self.ca.parent / "server.crt"
+
+        def extension(path, name):
+            return subprocess.check_output(
+                ["openssl", "x509", "-in", str(path), "-noout", "-ext", name], text=True
+            )
+
+        def identifier(path, name):
+            return re.search(
+                r"(?:[0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}", extension(path, name)
+            )[0]
+
+        ski = identifier(self.ca, "subjectKeyIdentifier")
+        self.assertEqual(identifier(self.ca, "authorityKeyIdentifier"), ski)
+        self.assertEqual(identifier(leaf, "authorityKeyIdentifier"), ski)
+        self.assertNotEqual(identifier(leaf, "subjectKeyIdentifier"), ski)
+        self.assertIn("CA:TRUE", extension(self.ca, "basicConstraints"))
+        self.assertIn("CA:FALSE", extension(leaf, "basicConstraints"))
+        for path in (self.ca, leaf):
+            for ext in ("basicConstraints", "keyUsage"):
+                self.assertIn("critical", extension(path, ext))
+        self.assertIn("Certificate Sign", extension(self.ca, "keyUsage"))
+        self.assertIn("Digital Signature", extension(leaf, "keyUsage"))
+        self.assertIn(
+            "TLS Web Server Authentication", extension(leaf, "extendedKeyUsage")
+        )
+        self.assertIn("IP Address:192.168.25.12", extension(leaf, "subjectAltName"))
+
+        def verify(ip):
+            return subprocess.run(
+                [
+                    "openssl",
+                    "verify",
+                    "-x509_strict",
+                    "-purpose",
+                    "sslserver",
+                    "-CAfile",
+                    str(self.ca),
+                    "-verify_ip",
+                    ip,
+                    str(leaf),
+                ],
+                capture_output=True,
+            ).returncode
+
+        self.assertEqual(verify("192.168.25.12"), 0)
+        self.assertNotEqual(verify("192.168.25.13"), 0)
+        self.assertFalse(list(self.root.rglob("issuer.key")))
+
+    def test_repair_preserves_state_and_rejects_incompatible_ca(self):
+        from practice.ledger import Ledger
+        from practice.risk import command
+
+        store = Ledger(self.root / "practice.sqlite")
+        command(store, "KILL")
+        access = Access(self.root)
+        status, token = access.login("127.0.0.1", self.pw)
+        self.assertEqual(status, 200)
+        from practice.access import COOKIE
+
+        cookie = f"{COOKIE}={token}"
+        self.assertIsNone(repair_tls(self.root))
+        # Trust anchor belongs to a different issuer. Server must refuse startup.
+        other = provision(self.home / "other", self.pw)
+        self.ca.write_bytes(other.read_bytes())
+        with self.assertRaisesRegex(ValueError, "repair-tls"):
+            Access(self.root)
+        config = self.root / "access.json"
+        original = config.read_bytes()
+        with patch("practice.access._issue", side_effect=OSError("simulated failure")):
+            with self.assertRaises(OSError):
+                repair_tls(self.root)
+        self.assertEqual(config.read_bytes(), original)
+        env = dict(HOME=str(self.home), PATH=os.environ["PATH"])
+
+        def cli(action):
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-S",
+                    str(Path(__file__).resolve().parents[1] / "service.py"),
+                    action,
+                ],
+                check=True,
+                env=env,
+                capture_output=True,
+            )
+
+        cli("repair-tls")
+        repaired = Access(self.root)
+        self.assertEqual(repaired.address, access.address)
+        self.assertNotEqual(repaired.ca, self.ca)
+        self.assertTrue(repaired.session(cookie))
+        self.assertEqual(repaired.login("127.0.0.1", self.pw)[0], 200)
+        self.assertEqual(repaired.path, access.path)
+        self.assertIsNone(repair_tls(self.root))
+        (self.home / "storage/downloads").mkdir(parents=True)
+        cli("export-ca")
+        self.assertEqual(
+            [p.read_bytes() for p in (self.home / "storage/downloads").iterdir()],
+            [repaired.ca.read_bytes()],
+        )
+        with store.tx(False) as db:
+            self.assertEqual(
+                db.execute("select mode from control").fetchone()[0], "KILL"
+            )
+            self.assertEqual(
+                db.execute("select count(*) from events where kind='KILL'").fetchone()[
+                    0
+                ],
+                1,
+            )
+            self.assertEqual(db.execute("pragma integrity_check").fetchone()[0], "ok")
+
+    def test_database_closes_on_error(self):
+        from practice.ledger import Ledger
+
+        access = Access(self.root)
+        store = Ledger(self.root / "practice.sqlite")
+        for obj in (store, access):
+            with self.assertRaises(RuntimeError):
+                with obj.tx() as db:
+                    raise RuntimeError("rollback")
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute("select 1")
+        with patch("practice.ledger.sqlite3.connect") as connect:
+            connect.return_value.execute.side_effect = sqlite3.OperationalError(
+                "pragma"
+            )
+            with self.assertRaises(sqlite3.OperationalError):
+                store.connect()
+            connect.return_value.close.assert_called_once()
+
+
 class Supervisor(unittest.TestCase):
     def test_real_child_restarts(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -240,7 +387,15 @@ class Supervisor(unittest.TestCase):
                         code, body, _ = b.request("/state")
                         if code == status:
                             return json.loads(body)
-                    except OSError:
+                    except ssl.SSLError:
+                        # SSLCertVerificationError is also an OSError, never retry it.
+                        raise
+                    except (
+                        ConnectionRefusedError,
+                        ConnectionResetError,
+                        TimeoutError,
+                        http.client.RemoteDisconnected,
+                    ):
                         pass
                     time.sleep(0.1)
                 self.fail((root / "service.log").read_text()[-500:])
@@ -268,6 +423,17 @@ class Supervisor(unittest.TestCase):
                 )
                 cli("boot")
                 wait_ready(401)
+                self.assertNotEqual(cli("repair-tls", False).returncode, 0)
+                with patch.object(
+                    b,
+                    "request",
+                    side_effect=ssl.SSLCertVerificationError(
+                        "Missing Authority Key Identifier"
+                    ),
+                ) as failed:
+                    with self.assertRaises(ssl.SSLCertVerificationError):
+                        wait_ready(401)
+                    failed.assert_called_once()
                 self.assertNotEqual(cli("start", False).returncode, 0)
                 self.assertEqual(b.login(pw)[0], 303)
                 initial = json.loads(b.request("/state")[1])["session"]["heartbeat"]
@@ -276,7 +442,7 @@ class Supervisor(unittest.TestCase):
                     json.loads(b.request("/state")[1])["session"]["heartbeat"], initial
                 )
                 # Recovery fixture. A resumed PAUSE can consult public quotes.
-                with sqlite3.connect(root / "practice.sqlite") as db:
+                with closing(sqlite3.connect(root / "practice.sqlite")) as db, db:
                     db.execute("update control set mode='RUN'")
                 self.assertEqual(crash()["mode"], "PAUSE")
                 self.assertEqual(b.request("/control", dict(action="KILL"))[0], 200)
@@ -294,7 +460,7 @@ class Supervisor(unittest.TestCase):
                 cli("stop")
                 cli("boot")
                 self.assertTrue((root / "disabled").exists())
-                with sqlite3.connect(root / "practice.sqlite") as db:
+                with closing(sqlite3.connect(root / "practice.sqlite")) as db, db:
                     self.assertEqual(
                         db.execute("pragma integrity_check").fetchone()[0], "ok"
                     )

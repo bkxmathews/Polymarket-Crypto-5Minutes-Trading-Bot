@@ -126,8 +126,12 @@ class Ledger:
 
     def connect(self):
         db = sqlite3.connect(self.path, isolation_level=None, timeout=5)
-        db.row_factory = sqlite3.Row
-        db.execute("pragma foreign_keys=on")
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("pragma foreign_keys=on")
+        except BaseException:
+            db.close()
+            raise
         return db
 
     @contextmanager

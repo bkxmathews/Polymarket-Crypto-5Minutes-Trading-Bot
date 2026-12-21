@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 import sqlite3
 import tempfile
@@ -57,7 +58,7 @@ class Phase3(unittest.TestCase):
 
     def test_previous_schema_and_fixed_stake(self):
         path = self.path + "old"
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.executescript(SCHEMA)
             db.execute(
                 "insert into control values(1,'RUN',?,10)",

@@ -2,6 +2,28 @@
 
 O aparelho 1 executa Termux, Python e o banco privado. O aparelho 2 só precisa do navegador após instalar uma vez o certificado público. A senha é exclusiva do painel. Nunca use senha financeira, frase de recuperação ou chave de carteira.
 
+## Correção TLS para instalações da Fase 4
+
+**O pacote openssl-tool é obrigatório no Termux.** Ele fornece o executável openssl usado na emissão e nos testes. A biblioteca OpenSSL do módulo ssl do Python pode ter uma versão diferente. O instalador mostra ambas.
+
+Para atualizar a partir de 1c510c3, confira o relógio automático e o IP do servidor. Encerre o modo manual com Ctrl+C ou execute `cd ~/poly-practice && bash server.sh stop`. Faça o [backup e a atualização](#atualização-termux-com-backup). O bloco abaixo repete os testes com avisos visíveis se você já fez o pull e instalou openssl-tool.
+
+```sh
+cd ~/poly-practice &&
+bash install.sh &&
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 &&
+bash server.sh repair-tls
+```
+
+A suíte agora contém 65 testes. Os certificados dos testes são temporários. A falha anterior dos testes, por si só, não indica que o certificado instalado precise ser trocado.
+
+- **TLS estrito válido** significa que o perfil existente foi preservado. Não reinstale a CA.
+- **Nova CA** significa que a cadeia anterior era incompatível ou incompleta. Execute `bash server.sh export-ca` e [transfira e instale apenas o novo certificado público](#configurar-o-acesso-uma-vez). Confira a impressão digital e remova a CA antiga dos aparelhos que a instalaram. O nome do novo arquivo é diferente. O IP, a senha, as sessões válidas e o histórico são preservados. Não ignore avisos TLS.
+- Se o servidor nunca foi configurado, use a seção de configuração inicial. Para mudança de IP ou troca de senha, use setup em vez do reparo. Setup revoga as sessões existentes.
+- Se a emissão ou validação falhar, não inicie o servidor nem apague arquivos. A configuração ativa permanece intacta. Confira data, hora, instalação do openssl-tool e a mensagem de erro.
+
+Quando a cadeia estiver validada, execute `bash server.sh start && bash server.sh status`. Abra o endereço HTTPS configurado e confira saldo, histórico e modo. O reparo não altera o estado de emergência. Consulte o [relatório de compatibilidade](ANDROID_TLS_FIX.md).
+
 ## Antes de começar
 
 - Use Wi-Fi de confiança nos dois aparelhos. Confira no Android o IPv4 do servidor. Neste exemplo ele é 192.168.1.8. Se possível, reserve esse endereço no DHCP do roteador. Não habilite encaminhamento de portas, DMZ, proxy público ou túnel para a internet. Evite rede de convidados com isolamento de clientes.
@@ -20,11 +42,12 @@ cd ~/poly-practice && (
   test "$(git branch --show-current)" = bot-v2-development
   python - <<'PY'
 import sqlite3, pathlib, time
+from contextlib import closing
 p = pathlib.Path.home()/".poly-practice"/"practice.sqlite"
 if not p.is_file():
     raise SystemExit("Banco esperado ausente. Confira o diretório antes de atualizar.")
 b = p.with_name("backup-" + str(time.time_ns()) + ".sqlite")
-with sqlite3.connect(p.as_uri()+"?mode=ro", uri=True) as src, sqlite3.connect(b) as dst:
+with closing(sqlite3.connect(p.as_uri()+"?mode=ro", uri=True)) as src, closing(sqlite3.connect(b)) as dst:
     src.backup(dst)
     if dst.execute("pragma integrity_check").fetchone()[0] != "ok":
         raise SystemExit("Backup inválido")
@@ -33,7 +56,7 @@ PY
   git pull --ff-only origin bot-v2-development
   pkg install -y openssl-tool
   bash install.sh
-  python -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server
+  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4
 )
 ```
 
@@ -110,11 +133,11 @@ Dependendo do fabricante, permita funcionamento em segundo plano e retire restri
 
 ## Fase 4
 
-A versão 3.1 configurada continua com o mesmo certificado, senha, endereço HTTPS e script de boot. Pare o serviço com `cd ~/poly-practice && bash server.sh stop`. Faça o [backup e a atualização](#atualização-termux-com-backup). Depois execute
+Em instalações antigas, valide a cadeia com o procedimento de correção TLS antes de iniciar. A senha, o endereço HTTPS e o script de boot continuam os mesmos. Pare o serviço com `cd ~/poly-practice && bash server.sh stop`. Faça o [backup e a atualização](#atualização-termux-com-backup). Depois execute
 
 ```sh
 cd ~/poly-practice
-python -m unittest tests.test_phase4 && bash server.sh start
+bash server.sh start
 bash server.sh status
 ```
 

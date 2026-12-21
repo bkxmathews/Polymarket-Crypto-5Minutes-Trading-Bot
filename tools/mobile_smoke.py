@@ -3,6 +3,7 @@
 import tempfile, subprocess, time, sys, os
 from playwright.sync_api import sync_playwright
 from pathlib import Path
+from contextlib import closing
 import secrets
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
@@ -67,7 +68,10 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         # Exercise both a legacy and a current rejection on a disposable ledger.
         import json, sqlite3
 
-        with sqlite3.connect(home + "/.poly-practice/practice.sqlite") as db:
+        with (
+            closing(sqlite3.connect(home + "/.poly-practice/practice.sqlite")) as db,
+            db,
+        ):
             for i in (1, 2):
                 oid = "demo" + str(i)
                 db.execute(
@@ -162,7 +166,10 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         page.get_by_text("Pausar", exact=True).click()
         page.get_by_text("Pausado", exact=True).wait_for(timeout=3000)
         browser.close()
-        with sqlite3.connect(home + "/.poly-practice/practice.sqlite") as db:
+        with (
+            closing(sqlite3.connect(home + "/.poly-practice/practice.sqlite")) as db,
+            db,
+        ):
 
             def sample():
                 return db.execute(

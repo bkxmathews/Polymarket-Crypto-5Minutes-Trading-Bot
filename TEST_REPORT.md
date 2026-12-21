@@ -1,5 +1,9 @@
 # Validação integrada V2
 
+## Correção de compatibilidade TLS e SQLite da Fase 4
+
+[Reprodução, ambiente, correção e instruções](ANDROID_TLS_FIX.md). A suíte leve original de 62 testes reproduziu quatro erros e uma falha com um certificado sem AKI. Após a correção, 65 testes leves passaram em cada um dos dois interpretadores Linux, sem avisos de conexão SQLite. A suíte completa passou com 90 testes e três subtestes. A combinação física Python 3.14.11 e OpenSSL 4.1.1 aguarda reteste no aparelho. As seções seguintes são históricas.
+
 ## Fase 4 • pesquisa prospectiva
 
 Base 97b726b, Linux x86_64 e CPython 3.12.14. A suíte de referência antes das edições passou com 70 testes e 3 subtestes em 40,22 s. O [relatório técnico](PHASE4.md) detalha os filtros e a separação das carteiras.

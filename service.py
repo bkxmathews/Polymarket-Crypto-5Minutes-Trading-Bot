@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 BASE = Path(__file__).resolve().parent
 sys.path.append(str(BASE))
-from practice.access import Access, provision
+from practice.access import Access, provision, repair_tls
 
 ROOT = Path.home() / ".poly-practice"
 STOP = ROOT / "disabled"
@@ -106,13 +106,27 @@ def main(args):
     action = args[0] if args else "status"
     if action == "supervise":
         return supervise()
-    if action == "setup":
+    if action in ("setup", "repair-tls"):
         if len(args) > 2:
             raise SystemExit("setup [IPv4 privado]")
         guard = lock(LOCK)
         worker = lock(ROOT / "worker.lock")
         if not guard or not worker:
             raise SystemExit("Pare o serviço antes de configurar")
+        if action == "repair-tls":
+            if len(args) != 1:
+                raise SystemExit("Use bash server.sh repair-tls")
+            ca = repair_tls(ROOT)
+            if ca is None:
+                print("TLS estrito válido. Certificado preservado.")
+            else:
+                log(
+                    "TLS_REPAIR · substituição da cadeia local sem alterar autenticação"
+                )
+                print(
+                    "Nova CA. Execute bash server.sh export-ca e instale o novo certificado público antes de acessar o painel."
+                )
+            return
         if not sys.stdin.isatty():
             raise SystemExit("Configure no terminal privado do servidor")
         pw = getpass.getpass("Nova senha do painel (14 a 128 caracteres): ")
@@ -140,8 +154,8 @@ def main(args):
         folder = Path.home() / "storage" / "downloads"
         if not folder.is_dir():
             raise SystemExit("Execute termux-setup-storage e autorize o acesso")
-        cert = access.path.parent / "practice-ca.crt"
-        public = folder / ("Practice-" + access.config["profile"] + ".crt")
+        cert = access.ca
+        public = folder / ("Practice-" + cert.parent.name + ".crt")
         if not public.exists():
             with public.open("xb") as dst:
                 dst.write(cert.read_bytes())
@@ -223,7 +237,7 @@ def main(args):
             BOOT.unlink()
         return
     raise SystemExit(
-        "setup [IP] | export-ca | start | status | stop | enable-boot | disable-boot"
+        "setup [IP] | repair-tls | export-ca | start | status | stop | enable-boot | disable-boot"
     )
 
 
