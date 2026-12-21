@@ -6,3 +6,6 @@ logs/
 log.txt
 paper_trades.json
 .bot_status.json
+practice-data/
+*.sqlite*
+.pytest_cache/
