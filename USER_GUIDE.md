@@ -1,0 +1,11 @@
+# Guia de prática
+
+1. Abra o painel local. O estado inicial é Encerrado. O saldo inicial de US$ 100 é fictício. Não use a tela para inserir credenciais.
+2. Em Configurações, selecione ativos candidatos. Uma seleção permite consultar um ativo. A cada janela o contrato precisa ser validado. Se a consulta falhar, não há entrada no ativo. O parâmetro por ativo substitui o movimento mínimo global. Use valores decimais. Salve antes de iniciar.
+3. Iniciar permite consultar e simular. Pausar mantém leituras. Encerrar interrompe novas leituras de oportunidades. Em todos esses estados o processo acompanha posições anteriores. Fechar a aba não termina o processo. Ctrl+C no terminal termina o servidor. Após interrupção em execução, volta pausado.
+4. Parada de emergência bloqueia entradas e cancela intenções locais sem recibo. Não reverte fills existentes. Para voltar, desarme explicitamente e depois inicie. O bloqueio persiste ao reiniciar.
+5. Mercados mostra cotações de compra UP e DOWN, tempo restante, volume agregado informado pela Gamma, pressão nos três primeiros níveis e latência. A tela atualiza em cerca de 2,5 s. Cada coleta tem seu próprio prazo. Se faltar preço ou houver divergência, consulte Logs. ABSTER é decisão normal. Nenhum ativo é obrigado a operar.
+6. Operações mostra RESERVED (reservada), ACK (aceita no simulador), UNKNOWN (aguarda reconciliação), PARTIAL (parte executada, restante cancelado), FILLED, REJECTED, CANCELLED ou EXPIRED. Apenas cotas preenchidas contam como posição. O valor gasto já inclui custo de taxa estimado. O teto da prática inclui taxas. Um contrato pode impor mínimos diferentes para ordens reais.
+7. Desempenho usa resultados oficiais publicados no CLOB. A curva soma apenas PnL realizado. Saldo livre deduz reservas e posições. Drawdown usa capital realizado. Posições sem vencedor ficam abertas e comprometem orçamento. A virada diária é UTC. Não extrapole estatísticas pequenas ou simulações para execução real.
+
+O banco fica no diretório pessoal. Não rode duas cópias com diretórios pessoais distintos esperando limites compartilhados. Para backup encerre o servidor e copie o diretório completo, inclusive arquivos auxiliares SQLite. Não apague o banco para contornar limites. Arquivos paper_trades.json e logs antigos não são importados e permanecem sem verificação.
