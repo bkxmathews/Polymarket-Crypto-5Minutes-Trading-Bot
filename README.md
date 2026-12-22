@@ -1,6 +1,8 @@
 # Intervalo 5m • Polymarket em prática
 
-**[C2 · Proteção do SQLite e isolamento dos WebSockets](PHASE630.md)** · [Procedimento de reintegração no Termux](C2_TERMUX.md) · [Emergência C1](PHASE631.md). Se você está recuperando o perfil danificado da 6.2, mantenha o serviço parado. Siga somente o procedimento C2 para esse incidente. Não execute setup, restauradores ou instruções de atualização das versões anteriores. A validação no aparelho está pendente.
+**[C2-S1 · Encerramento supervisionado no Termux](C2_S1.md)**. Para o perfil já migrado em KILL, use somente o roteiro C2-S1. Preserve o banco e seus auxiliares. A validação física desta correção está pendente.
+
+**[C2 · Proteção do SQLite e isolamento dos WebSockets](PHASE630.md)** · [Procedimento de reintegração no Termux](C2_TERMUX.md) · [Emergência C1](PHASE631.md). Se você está recuperando o perfil danificado da 6.2, mantenha o serviço parado. Siga somente o procedimento C2 para esse incidente. Não execute setup, restauradores ou instruções de atualização das versões anteriores. O proprietário concluiu a reintegração em KILL e relatou uma parada incompleta.
 
 **[Fase 6.2 · Ingestão integrada, auditoria e treinamento](PHASE62.md)** · [Atualizar e medir no Termux](PHASE62.md#termux). A validação física desta revisão está pendente.
 
