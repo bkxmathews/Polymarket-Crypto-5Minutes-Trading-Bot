@@ -184,6 +184,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({}, 401)
         if self.path == "/state":
             return self.send(dict(snapshot(self.server.store), csrf=session[2]))
+        if self.path == "/agents":
+            from .paper import dump
+
+            report = self.server.hub.report()
+            with self.server.store.tx(False) as db:
+                mode = control(db)[0]
+            report.update(
+                schema="agents-1",
+                at=time.time(),
+                beats=self.server.pulse.snapshot()["beats"],
+                mode=mode,
+                real_blocked=True,
+            )
+            return self.send(dump(report).encode())
         if self.path == "/research":
             from .research import report
 
@@ -407,6 +421,7 @@ def start_server(root, port=8501):
     server.wake = threading.Event()
     server.done = threading.Event()
     engine = Engine(server.store)
+    server.hub = engine.lab.hub
     engine.pulse = server.pulse
     engine.lab.pulse = server.pulse
     server.worker = threading.Thread(
@@ -512,6 +527,7 @@ class Runtime:
             "access",
             "secret",
             "pulse",
+            "hub",
             "store",
             "lock_file",
             "wake",

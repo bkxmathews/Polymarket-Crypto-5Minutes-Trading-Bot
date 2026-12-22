@@ -99,6 +99,7 @@ class Engine:
         self.store = store
         self.session = uuid.uuid4().hex
         self.history = {}
+        self.background = False
         self.next_settle = {}
         self.next_label = {}
         self.label_check = 0
@@ -150,6 +151,7 @@ class Engine:
                 m = contract(raw, a, start)
                 up, down = pair(m, data)
                 now = time.time()
+                feed = self.lab.hub.snapshot(a, now)
                 if raw.get("orderMinSize") is not None:
                     require(
                         up.minimum == down.minimum == number(raw["orderMinSize"]),
@@ -449,6 +451,25 @@ class Engine:
                 with self.store.tx() as db:
                     event(db, "LAB_VETO", a + " " + reason(exc))
 
+            try:
+                self.lab.challenge(
+                    m,
+                    up,
+                    down,
+                    now,
+                    c,
+                    epoch,
+                    feat,
+                    p,
+                    recorded,
+                    feed,
+                    not needs_confirmation or bool(data.get("confirmed")),
+                    clock,
+                )
+            except Exception as exc:
+                with self.store.tx() as db:
+                    event(db, "F6_VETO", a + " " + type(exc).__name__)
+
     def resolve(self, oid):
         try:
             if settle(self.store, oid, time.time()):
@@ -525,6 +546,8 @@ class Engine:
                         labels.append(decode(r))
                     if len(labels) >= 4:
                         break
+        if self.background:
+            self.lab.hub.configure(c["assets"] if mode in ("RUN", "PAUSE") else ())
         self.lab.cancel_streams(c["assets"] if mode in ("RUN", "PAUSE") else ())
         with ThreadPoolExecutor(12) as pool:
             tasks = []
@@ -564,8 +587,10 @@ class Engine:
 
     def loop(self, wake, done):
         try:
+            self.background = True
             self._loop(wake, done)
         finally:
+            self.lab.hub.configure(())
             self.lab.cancel_streams()
 
     def _loop(self, wake, done):

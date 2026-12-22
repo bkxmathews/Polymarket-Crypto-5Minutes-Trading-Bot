@@ -122,7 +122,9 @@ class Ledger:
         self.path = path
         with closing(self.connect()) as db:
             db.execute("pragma journal_mode=WAL")
-            db.executescript(SCHEMA + migration.SCHEMA)
+            from . import experts
+
+            db.executescript(SCHEMA + migration.SCHEMA + experts.SCHEMA)
             from .risk import DEFAULT
 
             db.execute(

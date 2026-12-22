@@ -1,0 +1,83 @@
+[
+  {
+    "channel": "aggTrade",
+    "split": false,
+    "queue": 0,
+    "capacity": 1024,
+    "queue_peak": 0,
+    "websocket": true,
+    "errors": {
+      "WS_InvalidProxyStatus": 4,
+      "clock_URLError": 4,
+      "coinbase_URLError": 2,
+      "http_URLError": 14
+    },
+    "contracts": {},
+    "latest": {},
+    "seconds": 10.001243674007128,
+    "cpu_s": 0.12088511399999999,
+    "states": {
+      "bnb": "CLOCK_UNKNOWN",
+      "btc": "CLOCK_UNKNOWN",
+      "doge": "CLOCK_UNKNOWN",
+      "eth": "CLOCK_UNKNOWN",
+      "hype": "CLOCK_UNKNOWN",
+      "sol": "CLOCK_UNKNOWN",
+      "xrp": "CLOCK_UNKNOWN"
+    }
+  },
+  {
+    "channel": "aggTrade",
+    "split": true,
+    "queue": 0,
+    "capacity": 1024,
+    "queue_peak": 0,
+    "websocket": true,
+    "errors": {
+      "WS_InvalidProxyStatus": 8,
+      "clock_URLError": 4,
+      "coinbase_URLError": 2,
+      "http_URLError": 14
+    },
+    "contracts": {},
+    "latest": {},
+    "seconds": 10.001456054997107,
+    "cpu_s": 0.176430437,
+    "states": {
+      "bnb": "CLOCK_UNKNOWN",
+      "btc": "CLOCK_UNKNOWN",
+      "doge": "CLOCK_UNKNOWN",
+      "eth": "CLOCK_UNKNOWN",
+      "hype": "CLOCK_UNKNOWN",
+      "sol": "CLOCK_UNKNOWN",
+      "xrp": "CLOCK_UNKNOWN"
+    }
+  },
+  {
+    "channel": "trade",
+    "split": false,
+    "queue": 0,
+    "capacity": 1024,
+    "queue_peak": 0,
+    "websocket": true,
+    "errors": {
+      "WS_InvalidProxyStatus": 4,
+      "clock_URLError": 4,
+      "coinbase_URLError": 2,
+      "http_URLError": 14
+    },
+    "contracts": {},
+    "latest": {},
+    "seconds": 10.001502097999037,
+    "cpu_s": 0.13021106799999999,
+    "states": {
+      "bnb": "CLOCK_UNKNOWN",
+      "btc": "CLOCK_UNKNOWN",
+      "doge": "CLOCK_UNKNOWN",
+      "eth": "CLOCK_UNKNOWN",
+      "hype": "CLOCK_UNKNOWN",
+      "sol": "CLOCK_UNKNOWN",
+      "xrp": "CLOCK_UNKNOWN"
+    }
+  }
+]

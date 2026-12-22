@@ -10,7 +10,6 @@ import sys
 from .market import require, number, MAX_AGE
 
 MARKET = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
-RTDS = "wss://ws-live-data.polymarket.com"
 
 
 class Tape:
@@ -101,27 +100,13 @@ class Tape:
             return out
 
     def run(self, connect, channel):
-        spot = channel == "spot"
-        symbol = self.m.asset + "/usd"
-        sub = (
-            {
-                "action": "subscribe",
-                "subscriptions": [
-                    dict(
-                        topic="crypto_prices_chainlink",
-                        type="*",
-                        filters=json.dumps({"symbol": symbol}),
-                    )
-                ],
-            }
-            if spot
-            else {"type": "market", "assets_ids": [self.m.up, self.m.down]}
-        )
+        require(channel == "market", "RTDS de preços retirado")
+        sub = dict(type="market", assets_ids=[self.m.up, self.m.down])
         delay = 1
         while not self.closed.is_set() and time.time() < self.m.start + 300:
             try:
                 with connect(
-                    RTDS if spot else MARKET,
+                    MARKET,
                     open_timeout=4,
                     close_timeout=1,
                     max_size=1000000,
@@ -146,11 +131,114 @@ class Tape:
             except Exception as exc:
                 with self.lock:
                     self.last.pop(channel, None)
-                    if not spot:
-                        self.trades.clear()
+                    self.trades.clear()
                     self.errors[channel] = type(exc).__name__
                 self.closed.wait(delay)
                 delay = min(delay * 2, 30)
+
+
+class Router:
+    """One persistent market socket, with token subscription changes at rollover."""
+
+    def __init__(self, connect):
+        self.connect = connect
+        self.lock = threading.Lock()
+        self.tapes = {}
+        self.closing = threading.Event()
+        self.thread = None
+        self.error = None
+
+    def update(self, tapes):
+        if not self.connect:
+            return
+        with self.lock:
+            self.tapes = {t.m.cid: t for t in tapes}
+            if not self.tapes:
+                self.closing.set()
+            elif not self.thread or self.closing.is_set() or not self.thread.is_alive():
+                self.closing = threading.Event()
+                self.thread = threading.Thread(
+                    target=self.run, args=(self.closing,), daemon=True
+                )
+                self.thread.start()
+
+    def run(self, done):
+        delay = 1
+        while not done.is_set():
+            try:
+                with self.connect(
+                    MARKET,
+                    open_timeout=4,
+                    close_timeout=1,
+                    max_queue=16,
+                    max_size=1000000,
+                    ping_interval=15,
+                    ping_timeout=10,
+                ) as ws:
+                    active = set()
+                    ping = last = time.monotonic()
+                    while not done.is_set():
+                        with self.lock:
+                            tapes = self.tapes.copy()
+                        tokens = {
+                            token
+                            for t in tapes.values()
+                            for token in (t.m.up, t.m.down)
+                        }
+                        if not active:
+                            ws.send(
+                                json.dumps(
+                                    dict(type="market", assets_ids=sorted(tokens))
+                                )
+                            )
+                        else:
+                            for op, ids in (
+                                ("subscribe", tokens - active),
+                                ("unsubscribe", active - tokens),
+                            ):
+                                if ids:
+                                    ws.send(
+                                        json.dumps(
+                                            dict(operation=op, assets_ids=sorted(ids))
+                                        )
+                                    )
+                        active = tokens
+                        now = time.monotonic()
+                        if now - last > 25:
+                            raise TimeoutError()
+                        if now - ping >= 8:
+                            ws.send("PING")
+                            ping = now
+                        try:
+                            raw = ws.recv(timeout=1)
+                        except TimeoutError:
+                            continue
+                        last = time.monotonic()
+                        if raw == "PONG":
+                            continue
+                        payload = json.loads(raw, parse_float=D)
+                        for item in payload if isinstance(payload, list) else [payload]:
+                            t = tapes.get(item.get("market"))
+                            if t and not t.closed.is_set():
+                                try:
+                                    t.receive(item, time.time())
+                                    delay = 1
+                                    self.error = None
+                                except (ValueError, TypeError, KeyError) as exc:
+                                    with t.lock:
+                                        t.errors["market"] = type(exc).__name__
+            except Exception as exc:
+                self.error = type(exc).__name__
+                with self.lock:
+                    if done.is_set():
+                        return
+                    for tape in self.tapes.values():
+                        with tape.lock:
+                            tape.last.pop("market", None)
+                            tape.trades.clear()
+                            tape.errors["market"] = self.error
+                done.wait(delay)
+                delay = min(30, delay * 2)
 
 
 def optional_connector():

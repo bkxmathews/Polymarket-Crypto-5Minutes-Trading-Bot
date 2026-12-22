@@ -1,6 +1,8 @@
 # Intervalo 5m • Polymarket em prática
 
-**[Fase 5 · Estratégia adaptativa simulada](PHASE5.md)** · [Atualização no Termux](ANDROID_INSTALL.md) · [Resultados](TEST_REPORT.md). Sem entradas exploratórias na carteira principal. Perfis anteriores mantêm seus limites. Confira Configurações e Desempenho → Comparar estratégias. Validação física da F5 pendente.
+**[Fase 6 · Especialistas em carteira separada](PHASE6.md)** · [Backup, atualização e reversão no Termux](PHASE6.md#termux) · [Resultados Cloud](TEST_REPORT.md). Comece em Pausa e abra Agentes. A estratégia principal continua F5. Treinamento depende de amostras novas e rótulos oficiais.
+
+**[Fase 5 · Estratégia adaptativa simulada](PHASE5.md)** · [Atualização no Termux](ANDROID_INSTALL.md) · [Resultados](TEST_REPORT.md). Sem entradas exploratórias na carteira principal. Perfis anteriores mantêm seus limites. Confira Configurações e Desempenho → Comparar estratégias. 97 testes físicos da F5 informados pelo proprietário.
 
 **[Fase 4.1 · Resiliência do HTTPS](PHASE41.md)** · [Atualização Termux](ANDROID_INSTALL.md) · [Testes na Cloud](TEST_REPORT.md). O proprietário confirmou a Fase 4.1.1 no aparelho.
 

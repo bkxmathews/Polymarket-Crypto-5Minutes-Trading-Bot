@@ -90,7 +90,7 @@ class Security(unittest.TestCase):
 
     def test_routes(self):
         b = self.b
-        for path in ["/state", "/research", "/app.js", "/control", "/logs"]:
+        for path in ["/agents", "/state", "/research", "/app.js", "/control", "/logs"]:
             self.assertEqual(b.request(path)[0], 401)
         for action in ["KILL", "RESET", "RUN", "SAVE", "PAUSE", "STOP"]:
             self.assertEqual(b.request("/control", dict(action=action))[0], 401)
@@ -131,6 +131,7 @@ class Security(unittest.TestCase):
         self.assertIn("IP 127.0.0.1 · sessão", evt["detail"])
         self.assertNotIn("10.23.0.1", evt["detail"])
         self.assertNotIn(cookie.split(";")[0].split("=")[1], str(state["events"]))
+        self.assertEqual(b.request("/agents")[0], 200)
         self.assertEqual(b.request("/research")[0], 200)
         previous = b.cookie
         self.assertEqual(b.request("/logout", {})[0], 200)

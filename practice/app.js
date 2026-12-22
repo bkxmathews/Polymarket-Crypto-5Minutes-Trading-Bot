@@ -1,6 +1,6 @@
 'use strict'
 const $=id=>document.getElementById(id)
-const tabs=['Painel','Mercados','Operações','Desempenho','Configurações','Logs']
+const tabs=['Painel','Mercados','Operações','Desempenho','Configurações','Logs','Agentes']
 const names={PAUSE:'Pausado',STOP:'Encerrado',RUN:'Em execução',KILL:'Emergência'}
 const esc=x=>String(x??'—').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const cash=x=>(x/1e6).toLocaleString('pt-BR',{style:'currency',currency:'USD',maximumFractionDigits:4})
@@ -17,14 +17,15 @@ async function compare(){
   const r=await fetch('/research',{cache:'no-store'})
   if(!r.ok)throw Error()
   const report=(await r.json()).phase4
-  const labels={v2_signal:'Momentum V2',phase3_signal:'Estatística F3',adaptive:'ML F4',phase5:'Limite F5'}
+  const labels={v2_signal:'Momentum V2',phase3_signal:'Estatística F3',adaptive:'ML F4',phase5:'Limite F5',phase6:'Especialistas F6'}
+  if(report.f6_since){report.comparison_since=report.f6_since;report.comparison=report.f6_comparison}
   comparison=report.comparison_since?'<p class="sub">Desde '+new Date(report.comparison_since*1000).toLocaleString('pt-BR')+' · consulta '+time(Date.now()/1000)+'</p>'+Object.entries(report.comparison).map(([arm,v])=>'<div class="line"><b>'+esc(labels[arm])+'</b> · PnL '+cash(v.realized_micro)+' · exposição atual '+cash(v.exposure_micro)+'<br>Encerradas '+v.closed+' · drawdown '+cash(v.max_drawdown_micro)+' · acerto direcional '+(v.directional_accuracy==null?'—':(v.directional_accuracy*100).toFixed(1)+'%')+'</div>').join(''):'<p>Aguardando primeira amostra F5.</p>'
  }catch(e){comparison='<p>Pesquisa indisponível.</p>'}
  loading=false
  draw()
 }
 $('tabs').innerHTML=tabs.map((s,i)=>'<button data-i="'+i+'">'+s+'</button>').join('')
-$('tabs').onclick=e=>{if(e.target.dataset.i){tab=Number(e.target.dataset.i);draw();window.scrollTo(0,0)}}
+$('tabs').onclick=e=>{if(e.target.dataset.i){tab=Number(e.target.dataset.i);draw();if(tab===6)loadAgents();window.scrollTo(0,0)}}
 $('kill').onclick=()=>send('KILL')
 $('screen').onclick=e=>{if(e.target.id==='compare')return compare();const c=e.target.dataset.c;if(c)send(c)}
 function setup(d){
@@ -117,6 +118,7 @@ function draw(){
  if(tab===3)h+='<h2>Laboratório</h2><p class="sub">Carteiras independentes. Somente simulação. Sem promoção automática ou conclusão de rentabilidade.</p><button id="compare">Comparar estratégias</button>'+comparison
  if(tab===4)h='<h2>Preferências da prática</h2>'+status+'<p class="sub">F5 · dimensionamento adaptativo. Limites monetários incluem taxas. V2 e ML são controles de pesquisa. Preços e frações usam escala de 0 a 1.</p>'+(Number(c.per_order)<=1?'<p>Teto antigo de US$ 1. Pode impedir qualquer entrada após taxas. Revise os limites por ordem e ativo.</p>':'')
  if(tab===5)h='<h2>Eventos e decisões</h2>'+[...d.events,...d.decisions].sort((a,b)=>b.at-a.at).map(r=>'<div class="line"><small>'+time(r.at)+'</small> <b>'+esc(r.kind||r.asset)+'</b> '+esc(r.detail||JSON.parse(r.data).reason)+(r.data?'<p class="sub">'+quoteInfo(JSON.parse(r.data))+'</p>':'')+'</div>').join('')
+ if(tab===6)h=agentView()
  $('screen').innerHTML=h
 }
 $('logout').onclick=()=>send('LOGOUT')
@@ -138,8 +140,41 @@ async function refresh(){
  if(r.status===401)return location.replace('/')
  if(!r.ok)throw Error()
  data=await r.json()
+ if(tab===6)loadAgents()
  draw()
  }catch(e){$('mode').textContent='Sem conexão · estado desconhecido'}
 }
+let telemetry=null,fetchingAgents=false
 refresh()
 setInterval(refresh,1500)
+
+async function loadAgents(){
+ if(fetchingAgents)return
+ fetchingAgents=true
+ try{
+  const r=await fetch('/agents',{cache:'no-store',signal:AbortSignal.timeout(5000)})
+  telemetry=r.ok?await r.json():null
+ }catch(e){telemetry=null}
+ fetchingAgents=false
+ if(tab===6)draw()
+}
+function chart(rows){
+ if(rows.length<2)return '<p>Dados insuficientes</p>'
+ const prices=rows.map(r=>r[1]),lo=Math.min(...prices),hi=Math.max(...prices)
+ const pts=rows.map(([t,p])=>[(t-rows[0][0])*300/(rows.at(-1)[0]-rows[0][0]||1),74-68*(p-lo)/(hi-lo||1)].join(',')).join(' ')
+ return '<svg viewBox="0 0 300 80"><polyline fill="none" stroke="#63edd1" stroke-width="2" points="'+pts+'"/></svg><small>'+time(rows[0][0])+' – '+time(rows.at(-1)[0])+' · '+lo+' – '+hi+'</small>'
+}
+function agentView(){
+ const t=telemetry
+ if(!t)return '<p>Telemetria indisponível</p>'
+ return '<h2>Especialistas F6</h2><p>Laboratório · '+esc(t.channel)+' · '+time(t.at)+' · fila '+t.queue+'/'+t.capacity+'</p><p style="overflow-wrap:anywhere">Falhas '+esc(JSON.stringify(t.errors))+'</p>'+data.config.assets.map(a=>{
+ const f=t.feeds[a],r=t.latest[a],p=r?.prediction
+ if(!f)return '<p>'+esc(a.toUpperCase())+' · coleta inativa</p>'
+ const lag=f.latency_ms
+ return '<article class="card" style="overflow-wrap:anywhere"><h3>'+esc(a.toUpperCase())+' · '+esc(f.state)+'</h3>'+esc(f.source)+' · '+esc(f.quality)+' · idade '+val(f.age)+' s<br>Relógio '+val(f.clock?.offset)+' ± '+val(f.clock?.uncertainty)+' s<br>p50 / 95 / 99 ms · '+[lag.p50,lag.p95,lag.p99].map(val).join(' / ')+' · fila p95 '+val(f.queue_ms.p95)+'<br>'+esc(JSON.stringify(f.stats))+
+ '<h4>Binance · '+esc(a.toUpperCase())+'USDT · fechamento 5 s</h4>'+chart(f.bars.map(b=>[b[0]+5,b[4]]))+(a==='btc'?'<p>Coinbase BTCUSD · '+val(f.btc_usd?.price)+'</p>':'')+
+ '<h4>Polymarket · UP · ponto médio</h4>'+chart(t.contracts[a]||[])+
+ (!p?'<p>Sem avaliação nesta sessão</p>':'<h4>Última avaliação · '+new Date(r.at*1000).toLocaleString('pt-BR')+'</h4>'+esc(r.contract)+' · '+esc(p.version)+' · '+esc(r.regime)+' · '+r.elapsed_us+' µs<p>'+esc(r.signal)+' · '+esc(r.reason)+' · '+esc(r.execution)+'</p>Treino / seleção / validação · '+[p.train,p.selection,p.validation].join(' / ')+'<p>UP '+val(p.up)+' · mercado '+val(p.prior)+' · Wilson local '+val(p.low)+' – '+val(p.high)+'</p>'+
+ Object.entries(p.agents).map(([name,v])=>'<div class="line"><b>'+esc(name)+' · '+esc(v.version)+'</b> · '+esc(v.status)+'<br>UP '+val(v.up)+' · peso '+val(v.weight)+' · contribuição '+val(v.contribution)+'<br>Wilson '+val(v.low)+' – '+val(v.high)+' · n '+esc(v.local_n)+'<br>Brier '+val(v.validation?.brier)+' · log loss '+val(v.validation?.log_loss)+'<br>Treino '+esc(v.fit_us)+' µs · previsão '+v.inference_us+' µs<p>'+esc(JSON.stringify(v.inputs))+'</p></div>').join(''))+'</article>'
+ }).join('')
+}

@@ -1,5 +1,35 @@
 # Validação integrada V2
 
+## Fase 6 · Validação final em Linux Cloud
+
+[Arquitetura, escopo e procedimentos no Termux](PHASE6.md). Todos os testes físicos relatados pelo proprietário se referem a versões anteriores. Não testamos a F6 em ARM64, Python 3.14.11 ou OpenSSL 4.1.1.
+
+|Execução|Resultado|
+|---|---|
+|`venv/bin/python -W always::ResourceWarning -m pytest -q` · Python 3.12.14 · OpenSSL 3.5.8|[131 testes e 3 subtestes em 64,01 s](validation/phase6-full.txt)|
+|Suíte leve com /usr/bin/python3 · Python 3.13.5 · OpenSSL 3.5.7|[111 testes em 38,273 s](validation/phase6-light.txt)|
+|`python -W always::ResourceWarning tools/mobile_smoke.py IP_PRIVADO` · Chromium, 360 px|[Aba Agentes autenticada em PAUSE, controles, emergência e duas decisões após fechamento do navegador](validation/phase6-mobile.txt). IP omitido.|
+|`python -m unittest tests.test_phase6`|14 testes sintéticos aprovados, incluídos nas duas suítes|
+|`node --check practice/app.js` e Ruff nos arquivos Python alterados|Sem erros|
+
+Comando leve executado
+
+```sh
+/usr/bin/python3 -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6
+```
+
+Os replays testam os sete símbolos, reconexão, troca de contrato sem abrir novo socket, fila cheia, HTTP, relógio, ociosidade, falha externa, divergência, fluxo, candles e ordenação. O teste de ponta a ponta usa 230 mercados sintéticos com rótulos artificiais no formato oficial em banco descartável. Treina a partir do SQLite, combina, valida o intervalo, propõe, aguarda livro posterior, executa e repete o evento sem duplicar. Confere isolamento da carteira principal, pareamento após resolução, KILL e integridade SQLite. Outros testes verificam abstenção, purga temporal e passagem pelo motor. Essas frequências artificiais não medem vantagem em mercado. A regressão cobre recuperação, concorrência, ausência de os.link, HTTPS, watchdog, limites, contabilidade e vendas. Não houve ordem enviada ou migração do banco pessoal.
+
+[Metadados de sete mercados](validation/phase6-public.json) obtidos por GET no ambiente. [Três sondagens](validation/phase6-probes.json) de dez segundos cada em venv com websockets 15.0.1 e marcador temporário. Resumo dos campos de estado e contadores de `tools/phase6_probe.py`. Houve bloqueio do proxy, inclusive nos testes diretos com HTTP 403. Nenhum negócio recebido. Custos de CPU registrados nessas tentativas não medem a carga de ingestão ativa. Não há ensaio de duração prolongada em rede funcional ou histórico F6 rotulado real.
+
+Arquivos desta entrega
+
+- Dados e modelos em practice/feeds.py, practice/stream.py e practice/experts.py.
+- Motor e pesquisa em practice/engine.py, practice/lab.py, practice/adaptive.py, practice/paper.py, practice/ledger.py, practice/metrics.py e practice/research.py.
+- Interface em practice/web.py e practice/app.js.
+- Diagnóstico e testes em tests/test_phase6.py, tests/test_server.py, tools/phase6_probe.py e tools/mobile_smoke.py.
+- Documentação em README.md, ANDROID_INSTALL.md, PHASE6.md, TEST_REPORT.md e os cinco artefatos validation/phase6-* acima.
+
 ## Fase 5 • Política de limite com EV conservador
 
 [Auditoria, fontes e restrições](PHASE5.md). Validação em Linux Cloud x86_64. Não houve execução desta fase no Android físico. A aprovação anterior de 82 testes no aparelho foi informada pelo proprietário para o commit 1221583.

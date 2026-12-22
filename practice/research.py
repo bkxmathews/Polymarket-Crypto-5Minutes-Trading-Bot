@@ -62,10 +62,12 @@ def score(rows):
 
 def report(db, now):
     from .metrics import compare
+    from .experts import prospective
 
     a = account(db, now)
     metrics = dict(
         phase4=compare(db, now),
+        phase6=prospective(db, now),
         version=VERSION,
         pnl_micro=a["pnl"],
         drawdown_micro=a["dd"],

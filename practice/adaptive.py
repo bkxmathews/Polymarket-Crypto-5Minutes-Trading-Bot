@@ -1,7 +1,7 @@
 """Prospective F5 policy. Only marketable share limits, never remote orders."""
 
 from decimal import Decimal as D, ROUND_CEILING
-from . import capital, quant
+from . import capital, quant, experts
 from .ledger import UNIT, Intent
 from .market import number, require
 from .strategy import audit
@@ -67,16 +67,32 @@ def fill_limit(b, cap, rate, budget, requested):
     return ["FILLED" if not remaining else "PARTIAL" if fills else "REJECTED", fills]
 
 
-def choose(db, m, up, down, p, f, c, epoch, now, account, latency, spot):
+def choose(
+    db, m, up, down, p, f, c, epoch, now, account, latency, spot, *, challenger=False
+):
     audit(m, up, down, now, c)
     result = dict(
-        policy=VERSION, signal="ABSTER", offers={}, spot=spot, latency_ms=latency
+        policy=experts.VERSION if challenger else VERSION,
+        signal="ABSTER",
+        offers={},
+        spot=spot,
+        latency_ms=latency,
     )
     if f["observations"] < 4 or f["remaining"] <= 32 or not 0 <= now - p["at"] <= 3:
         return None, dict(result, reason="Histórico, prazo ou janela insuficiente")
     if not (
         max(up.stamp, down.stamp) <= p["at"]
-        and p["version"] == quant.VERSION
+        and p["version"] == (experts.VERSION if challenger else quant.VERSION)
+        and (
+            not challenger
+            or (
+                p.get("ready") is True
+                and p["selection"] == 60
+                and p["train"] >= 120
+                and p["local_n"] >= 15
+                and p["score"]["log_loss"] < p["baseline"]["log_loss"]
+            )
+        )
         and p["validated"]
         and p["train"] >= 80
         and p["validation"] == 40

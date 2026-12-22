@@ -1,9 +1,10 @@
 """Event consumer for shadow research. Isolated from the practice execution path."""
 
+from decimal import Decimal as D
 import threading
 import time
 
-from . import adaptive, paper, capital, learning, charts, stream, underlying
+from . import feeds, adaptive, paper, capital, learning, charts, stream, underlying
 from .market import book, require
 from .risk import control
 from .strategy import audit
@@ -17,23 +18,30 @@ class Lab:
         self.series = {}
         self.tapes = {}
         self.connect = stream.optional_connector()
+        self.router = stream.Router(self.connect)
+        self.hub = feeds.Hub(self.connect)
+        self.fitted = {}
+        self.tape_lock = threading.RLock()
 
     def cancel_streams(self, assets=()):
         for asset in list(self.tapes):
             if asset not in assets:
                 self.tapes.pop(asset).closed.set()
 
+        self.router.update(list(self.tapes.values()))
+
     def feed(self, m):
+        with self.tape_lock:
+            return self._feed(m)
+
+    def _feed(self, m):
         tape = self.tapes.get(m.asset)
         if not tape or tape.m != m:
             if tape:
                 tape.closed.set()
             tape = self.tapes[m.asset] = stream.Tape(m)
             if self.connect:
-                for channel in ("market", "spot"):
-                    threading.Thread(
-                        target=tape.run, args=(self.connect, channel), daemon=True
-                    ).start()
+                self.router.update(list(self.tapes.values()))
                 threading.Thread(target=self.refresh, args=(tape,), daemon=True).start()
         return tape
 
@@ -319,3 +327,166 @@ class Lab:
                     paper.dump(data),
                 ),
             )
+
+    def challenge(
+        self, m, up, down, at, c, epoch, feat, base, recorded, feed, confirmed, started
+    ):
+        """Train outside the financial writer. A missing sample never becomes a label."""
+        from . import experts
+        from collections import deque
+
+        a, h = m.asset, base["horizon"]
+        with self.hub.lock:
+            line = self.hub.contract.get(a)
+            if not line or line[-1][2] != m.cid:
+                line = self.hub.contract[a] = deque(maxlen=90)
+            line.append((at, float(up.mid), m.cid))
+        if not recorded:
+            if not c["adaptive_exit"]:
+                return
+            with self.store.tx(False) as db:
+                if not db.execute(
+                    "select 1 from lab_orders where cid=? and strategy='phase6' and qty>0 and sold=0 and exit_plan is null",
+                    (m.cid,),
+                ).fetchone():
+                    return
+        begin = time.perf_counter_ns()
+        x, regime = experts.features(up, down, feat, feed)
+        try:
+            audit(m, up, down, at, c)
+        except ValueError:
+            confirmed = False
+        if not confirmed or max(up.stamp, down.stamp) > at:
+            x, regime = None, "unknown"
+        key = (m.cid, h)
+        previous, state = self.fitted.get(a, (None, None))
+        if previous != key or state is None:
+            with self.store.tx(False) as db:
+                rows = experts.history(db, m, h, at)
+            if x:
+                state = experts.fit(*rows)
+                self.fitted[a] = key, state
+            else:
+                state = dict(
+                    train=len(rows[0]),
+                    selection=len(rows[1]),
+                    validation=len(rows[2]),
+                    models={},
+                )
+        p = experts.predict(state, x, base["prior"], at)
+        books = {"UP": up, "DOWN": down}
+        report = dict(
+            asset=a,
+            contract=m.slug,
+            epoch=epoch,
+            at=at,
+            horizon=h,
+            regime=regime,
+            prediction=p,
+            quality=feed["quality"],
+            source=feed.get("source"),
+            clock=feed.get("clock"),
+            age=feed.get("age"),
+            trade=feed.get("last"),
+            basis=feed.get("basis_usdt_usd"),
+            latency=feed.get("latency_ms"),
+            reference="CLOB.closed.tokens.winner",
+            champion=base["up"],
+            signal="ABSTER",
+            reason=p["reason"],
+            quote={
+                k: dict(
+                    ask=b.asks[0][0],
+                    bid=b.bids[0][0],
+                    stamp=b.stamp,
+                    minimum=b.minimum,
+                    spread=b.spread,
+                )
+                for k, b in books.items()
+            },
+        )
+        with self.store.tx() as db:
+            mode, actual, current = control(db)
+            if mode not in ("RUN", "PAUSE") or actual != c or current != epoch:
+                return
+            now = time.time()
+            latency = round((time.monotonic() - started) * 1000)
+            report.update(mode=mode, latency_ms=latency)
+            if (
+                not confirmed
+                or latency > 2000
+                or not 0 <= now - at <= 3
+                or max(up.stamp, down.stamp) > at
+            ):
+                report["reason"] = "Sem confirmação ou cotação tardia"
+            elif p["ready"]:
+                audit(m, up, down, now, c)
+                if mode == "RUN" and c["adaptive_exit"]:
+                    report["exit"] = paper.monitor(
+                        db, m, books, p, feat, c, epoch, now, "phase6"
+                    )
+                if recorded:
+                    spot = dict(
+                        trend=D(str(x["trend"]["ret60"])), source=feed.get("source")
+                    )
+                    pos = capital.balance(db, "phase6", now)
+                    candidate, review = adaptive.choose(
+                        db,
+                        m,
+                        up,
+                        down,
+                        p,
+                        feat,
+                        c,
+                        epoch,
+                        now,
+                        pos,
+                        latency,
+                        spot,
+                        challenger=True,
+                    )
+                    report.update(
+                        signal=review["signal"],
+                        reason=review["reason"],
+                        offers=review["offers"],
+                    )
+                    if candidate and mode == "RUN":
+                        report["execution"] = paper.propose(
+                            db,
+                            m,
+                            books,
+                            c,
+                            epoch,
+                            now,
+                            "phase6",
+                            candidate.side,
+                            candidate.budget,
+                            dict(
+                                prediction=p,
+                                features=feat,
+                                latency=latency,
+                                spot=spot,
+                                horizon=h,
+                            ),
+                        )
+                    elif candidate:
+                        report["execution"] = "PAUSE"
+            report["elapsed_us"] = (time.perf_counter_ns() - begin) // 1000
+            if recorded:
+                db.execute(
+                    "insert into specialist_samples values(?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        m.cid,
+                        a,
+                        m.start,
+                        h,
+                        experts.VERSION,
+                        at,
+                        regime,
+                        float(base["prior"]),
+                        paper.dump(x) if x else None,
+                        paper.dump(report),
+                    ),
+                )
+        with self.hub.lock:
+            self.hub.latest[a] = report

@@ -1,6 +1,10 @@
 """Optional Chromium smoke test using a temporary home and an isolated temporary profile."""
 
-import tempfile, subprocess, time, sys, os
+import tempfile
+import subprocess
+import time
+import sys
+import os
 from playwright.sync_api import sync_playwright
 from pathlib import Path
 from contextlib import closing
@@ -66,7 +70,8 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         page.get_by_text("Entrar", exact=True).click()
         page.get_by_text("Encerrado", exact=True).wait_for(timeout=4000)
         # Exercise both a legacy and a current rejection on a disposable ledger.
-        import json, sqlite3
+        import json
+        import sqlite3
 
         with (
             closing(sqlite3.connect(home + "/.poly-practice/practice.sqlite")) as db,
@@ -139,6 +144,9 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (
                 name
             )
+        page.get_by_text("Agentes", exact=True).click()
+        page.get_by_text("Especialistas F6", exact=True).wait_for(timeout=5000)
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         page.get_by_text("Desempenho", exact=True).click()
         page.get_by_text("Comparar estratégias", exact=True).click()
         page.get_by_text("Aguardando primeira amostra F5.", exact=True).wait_for(
@@ -170,6 +178,14 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         page.get_by_text("Em execução", exact=True).wait_for(timeout=3000)
         page.get_by_text("Pausar", exact=True).click()
         page.get_by_text("Pausado", exact=True).wait_for(timeout=3000)
+        page.get_by_text("Agentes", exact=True).click()
+        page.get_by_text("Binance · BTCUSDT · fechamento 5 s", exact=True).wait_for(
+            timeout=15000
+        )
+        agent_state = page.evaluate("fetch('/agents').then(r=>r.json())")
+        assert agent_state["real_blocked"] and agent_state["mode"] == "PAUSE"
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        print("Agents tab active, HTTPS PAUSE verified")
         browser.close()
         with (
             closing(sqlite3.connect(home + "/.poly-practice/practice.sqlite")) as db,

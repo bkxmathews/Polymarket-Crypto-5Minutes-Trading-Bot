@@ -10,7 +10,7 @@ from .market import require, number
 from .strategy import audit
 from .risk import control
 
-ARMS = ("v2_signal", "phase3_signal", "adaptive", "phase5")
+ARMS = ("v2_signal", "phase3_signal", "adaptive", "phase5", "phase6")
 MAX_DELAY = 12
 
 
@@ -92,7 +92,7 @@ def propose(db, m, books, c, epoch, now, strategy, side, amount, evidence):
     bounds = capital.limits(a, c, m.asset)
     if type(amount) is not int or amount < UNIT or amount > min(bounds.values()):
         return "Veto de risco"
-    if strategy == "phase5":
+    if strategy in ("phase5", "phase6"):
         planned, details = adaptive.choose(
             db,
             m,
@@ -106,6 +106,7 @@ def propose(db, m, books, c, epoch, now, strategy, side, amount, evidence):
             a,
             evidence["latency"],
             evidence["spot"],
+            challenger=strategy == "phase6",
         )
         if not planned or planned.side != side or planned.budget != amount:
             return "Veto da auditoria F5"
@@ -131,7 +132,7 @@ def propose(db, m, books, c, epoch, now, strategy, side, amount, evidence):
             return "Veto da auditoria"
     elif amount != UNIT:
         return "Controle requer US$ 1"
-    if strategy == "phase5":
+    if strategy in ("phase5", "phase6"):
         receipt = adaptive.fill_limit(b, cap, m.fee, amount, evidence["requested"])
     else:
         receipt = levels(dict(market=dump(asdict(m)), cap=cap, budget=amount), b)
@@ -200,7 +201,7 @@ def advance(db, m, books, c, epoch, now):
             and epoch == (sale["epoch"] if sale else r["epoch"])
         )
         if not sale:
-            if valid and r["strategy"] == "phase5":
+            if valid and r["strategy"] in ("phase5", "phase6"):
                 requested = json.loads(r["reason"])["evidence"]["requested"]
                 state, fills = adaptive.fill_limit(
                     b, D(r["cap"]), m.fee, r["budget"], requested
@@ -232,7 +233,7 @@ def advance(db, m, books, c, epoch, now):
                 r["qty"],
                 D(sale["floor"]),
                 m.fee,
-                lot=UNIT // 100 if r["strategy"] == "phase5" else 1,
+                lot=UNIT // 100 if r["strategy"] in ("phase5", "phase6") else 1,
             )
             if (
                 not valid
@@ -286,7 +287,11 @@ def monitor(db, m, books, p, f, c, epoch, now, strategy="adaptive"):
     prior = D(json.loads(r["reason"])["evidence"]["prediction"][side.lower()])
     floor = max(b.tick, b.bids[0][0] - (number(c["slip"]) // b.tick) * b.tick)
     offer = walk(
-        b, r["qty"], floor, m.fee, lot=UNIT // 100 if strategy == "phase5" else 1
+        b,
+        r["qty"],
+        floor,
+        m.fee,
+        lot=UNIT // 100 if strategy in ("phase5", "phase6") else 1,
     )
     if not (
         b.minimum

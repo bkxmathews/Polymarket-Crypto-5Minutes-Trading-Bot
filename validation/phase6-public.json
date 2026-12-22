@@ -1,0 +1,212 @@
+[
+  {
+    "slug": "btc-updown-5m-1797912600",
+    "condition": "0x010270728b0b00b274c6f2d53ff7e279a0000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.01",
+    "rate": "0.05",
+    "fee_data": {
+      "r": "0.05",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "UP": {
+      "ask": "0.71",
+      "bid": "0.7",
+      "stamp": 1797912797.468,
+      "minimum": "5",
+      "tick": "0.01"
+    },
+    "DOWN": {
+      "ask": "0.3",
+      "bid": "0.29",
+      "stamp": 1797912797.688,
+      "minimum": "5",
+      "tick": "0.01"
+    }
+  },
+  {
+    "slug": "eth-updown-5m-1797912600",
+    "condition": "0x01248bfb1b8e33188d717f474e8f9a49bf000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.01",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "UP": {
+      "ask": "0.64",
+      "bid": "0.63",
+      "stamp": 1797912797.459,
+      "minimum": "5",
+      "tick": "0.01"
+    },
+    "DOWN": {
+      "ask": "0.38",
+      "bid": "0.37",
+      "stamp": 1797912797.672,
+      "minimum": "5",
+      "tick": "0.01"
+    }
+  },
+  {
+    "slug": "sol-updown-5m-1797912600",
+    "condition": "0x01c72ae4411e944fc66c70ca522a30d1c3000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.01",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "UP": {
+      "ask": "0.37",
+      "bid": "0.34",
+      "stamp": 1797912797.477,
+      "minimum": "5",
+      "tick": "0.01"
+    },
+    "DOWN": {
+      "ask": "0.65",
+      "bid": "0.63",
+      "stamp": 1797912797.675,
+      "minimum": "5",
+      "tick": "0.01"
+    }
+  },
+  {
+    "slug": "xrp-updown-5m-1797912600",
+    "condition": "0x0119f6ca86a5c2d82b35a0a3c250bf6e25000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.01",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "UP": {
+      "ask": "0.88",
+      "bid": "0.8",
+      "stamp": 1797912797.208,
+      "minimum": "5",
+      "tick": "0.01"
+    },
+    "DOWN": {
+      "ask": "0.2",
+      "bid": "0.12",
+      "stamp": 1797912797.548,
+      "minimum": "5",
+      "tick": "0.01"
+    }
+  },
+  {
+    "slug": "doge-updown-5m-1797912600",
+    "condition": "0x01362b3112dd1b1ca208aa4c1da79bbe5f000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.01",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "UP": {
+      "ask": "0.32",
+      "bid": "0.28",
+      "stamp": 1797912799.034,
+      "minimum": "5",
+      "tick": "0.01"
+    },
+    "DOWN": {
+      "ask": "0.72",
+      "bid": "0.68",
+      "stamp": 1797912799.08,
+      "minimum": "5",
+      "tick": "0.01"
+    }
+  },
+  {
+    "slug": "hype-updown-5m-1797912600",
+    "condition": "0x01104f447a0861649374bf97101f568aac000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.01",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "UP": {
+      "ask": "0.2",
+      "bid": "0.13",
+      "stamp": 1797912799.059,
+      "minimum": "5",
+      "tick": "0.01"
+    },
+    "DOWN": {
+      "ask": "0.87",
+      "bid": "0.79",
+      "stamp": 1797912799.236,
+      "minimum": "5",
+      "tick": "0.01"
+    }
+  },
+  {
+    "slug": "bnb-updown-5m-1797912600",
+    "condition": "0x012e0c2a2894aefa4c93e1d6d54be14684000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.01",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "UP": {
+      "ask": "0.38",
+      "bid": "0.26",
+      "stamp": 1797912799.0,
+      "minimum": "5",
+      "tick": "0.01"
+    },
+    "DOWN": {
+      "ask": "0.72",
+      "bid": "0.62",
+      "stamp": 1797912799.244,
+      "minimum": "5",
+      "tick": "0.01"
+    }
+  }
+]

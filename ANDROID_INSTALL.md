@@ -1,6 +1,10 @@
-# Android • servidor de prática 5
+# Android • servidor de prática 6
 
 O aparelho 1 executa Termux, Python e o banco privado. O aparelho 2 só precisa do navegador após instalar uma vez o certificado público. A senha é exclusiva do painel. Nunca use senha financeira, frase de recuperação ou chave de carteira.
+
+## Fase 6
+
+Para o servidor que já executa 624088b, siga [backup, atualização, comparação de canais e reversão](PHASE6.md#termux). O painel Agentes diferencia as fontes. Sem o marcador enabled o modo HTTP permanece disponível. O laboratório pode se abster indefinidamente se os dados forem insuficientes. A aprovação física da Fase 5 não valida esta atualização.
 
 ## Fase 5
 
@@ -20,7 +24,7 @@ test "$(git branch --show-current)" = bot-v2-development &&
 git pull --ff-only origin bot-v2-development &&
 git rev-parse HEAD &&
 bash install.sh &&
-python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes &&
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6 &&
 bash server.sh start &&
 sleep 7 &&
 bash server.sh status
@@ -53,7 +57,7 @@ Para atualizar a partir de 1c510c3, confira o relógio automático e o IP do ser
 ```sh
 cd ~/poly-practice &&
 bash install.sh &&
-python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes &&
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6 &&
 bash server.sh repair-tls
 ```
 
@@ -98,7 +102,7 @@ PY
   git pull --ff-only origin bot-v2-development
   pkg install -y openssl-tool
   bash install.sh
-  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes
+  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6
 )
 ```
 
@@ -203,4 +207,4 @@ touch "$dest/enabled" &&
 bash server.sh start
 ```
 
-Sem o marcador enabled o motor não carrega o pacote opcional. Para voltar ao padrão, pare o serviço, renomeie o marcador com `mv ~/.poly-practice/stream/enabled ~/.poly-practice/stream/disabled` e execute `bash server.sh start`. Confira latest, chart.source, latency_ms e errors do relatório. Se disponível, o conector abre até dois canais e uma rotina de atualização por ativo. Comece com BTC. As restrições de rede, bateria e suspensão do Android continuam aplicáveis.
+Sem o marcador enabled o motor não carrega o pacote opcional. Para voltar ao padrão, pare o serviço, renomeie o marcador com `mv ~/.poly-practice/stream/enabled ~/.poly-practice/stream/disabled` e execute `bash server.sh start`. Confira latest, chart.source, latency_ms e errors do relatório. Na F6, o conector multiplexa uma conexão Binance e outra de notificações CLOB. A atualização HTTP dos livros é separada por ativo. Comece com BTC. As restrições de rede, bateria e suspensão do Android continuam aplicáveis.

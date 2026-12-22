@@ -35,7 +35,7 @@ class Portfolio:
         self.cashflows.extend(delta)
         if r["winner"] or r["sold"] == r["qty"]:
             self.net.append(sum(y for _, y in delta))
-        if r["strategy"] in ("adaptive", "phase5"):
+        if r["strategy"] in ("adaptive", "phase5", "phase6"):
             p = float(
                 json.loads(r["reason"])["evidence"]["prediction"][r["side"].lower()]
             )
@@ -116,17 +116,27 @@ def compare(db, now):
         (now,),
     ).fetchone()[0]
     comparison = {}
+    start6 = db.execute(
+        "select min(at) from specialist_samples where at<=?", (now,)
+    ).fetchone()[0]
+    window6 = {}
     for arm in ARMS:
         window = Portfolio()
+        current = Portfolio()
         groups = defaultdict(Portfolio)
         groups["all"]
         for r in positions(db, arm, now):
             if start is not None and r["at"] >= start:
                 window.add(r)
+            if start6 is not None and r["at"] >= start6:
+                current.add(r)
             groups["all"].add(r)
             groups[r["asset"]].add(r)
         comparison[arm] = dict(
             window.summarize(), exposure_micro=balance(db, arm, now)["exposure"]
+        )
+        window6[arm] = dict(
+            current.summarize(), exposure_micro=comparison[arm]["exposure_micro"]
         )
         portfolios[arm] = {key: value.summarize() for key, value in groups.items()}
     scores = defaultdict(Score)
@@ -198,6 +208,8 @@ def compare(db, now):
         paired_scores=table,
         shadow=portfolios,
         comparison_since=start,
+        f6_since=start6,
+        f6_comparison=window6,
         comparison=comparison,
         latest=last,
     )
