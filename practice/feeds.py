@@ -107,6 +107,10 @@ def milliseconds(raw):
 
 
 def failure(exc):
+    from .transport import TransportError
+
+    if isinstance(exc, TransportError):
+        return str(exc)
     if getattr(getattr(exc, "sent", None), "reason", None) == "keepalive ping timeout":
         return "keepalive_timeout"
     if type(exc) is ValueError and str(exc) in (
@@ -538,7 +542,12 @@ class Hub:
                             continue
                         try:
                             self.dispatch(
-                                stop, assets, raw, time.time(), time.monotonic()
+                                stop,
+                                assets,
+                                raw,
+                                *getattr(
+                                    ws, "received", (time.time(), time.monotonic())
+                                ),
                             )
                         except ValueError:
                             continue
@@ -784,6 +793,9 @@ class Hub:
                 sync=self.clock.diagnostics(time.monotonic()),
                 availability=availability,
                 market_ws=router,
+                transport=self.connect.status()
+                if hasattr(self.connect, "status")
+                else None,
                 split=self.split,
                 queue=self.q.qsize(),
                 capacity=self.capacity,

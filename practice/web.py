@@ -369,7 +369,7 @@ class SecureServer(ThreadingHTTPServer):
             self.warning("HTTPS_BUSY", "limit=16 or retiring")
             return self.shutdown_request(request)
         with self.guard:
-            self.active[request] = (request, time.monotonic())
+            self.active[request] = (None, time.monotonic())
         try:
             super().process_request(request, address)
         except BaseException:
@@ -390,9 +390,14 @@ class SecureServer(ThreadingHTTPServer):
             ) as tls:
                 with self.guard:
                     self.active[request] = (tls, time.monotonic())
-                if not self.retired.is_set():
-                    tls.do_handshake()
-                    self.finish_request(tls, address)
+                try:
+                    if not self.retired.is_set():
+                        tls.do_handshake()
+                        self.finish_request(tls, address)
+                finally:
+                    # Revoke cancellation access before the sole owner closes TLS.
+                    with self.guard:
+                        self.active[request] = (None, time.monotonic())
         except OSError as exc:
             self.warning(
                 "TLS_OR_CLIENT_ERROR",
@@ -405,11 +410,12 @@ class SecureServer(ThreadingHTTPServer):
 
     def expire(self):
         with self.guard:
-            clients = list(self.active.values())
-        for sock, started in clients:
-            if self.retired.is_set() or time.monotonic() - started > 12:
-                health.disconnect(sock)
-        return len(clients)
+            for sock, started in self.active.values():
+                if sock is not None and (
+                    self.retired.is_set() or time.monotonic() - started > 12
+                ):
+                    health.disconnect(sock)
+            return len(self.active)
 
     def service_actions(self):
         if self.retired.is_set():
@@ -520,6 +526,8 @@ class Runtime:
         s.retired.set()
         s.expire()
         self.listener.join(1)
+        if self.listener.is_alive():
+            raise TimeoutError("Listener ainda ativo")
         s.server_close()
         deadline = time.monotonic() + 1
         while s.expire() and time.monotonic() < deadline:

@@ -612,9 +612,11 @@ class Engine:
         finally:
             for pool in (self.workers, self.books):
                 if pool:
-                    pool.shutdown(wait=False, cancel_futures=True)
+                    pool.shutdown(wait=True, cancel_futures=True)
             self.lab.hub.configure(())
             self.lab.cancel_streams()
+            if hasattr(self.lab.connect, "stop"):
+                self.lab.connect.stop()
 
     def _loop(self, wake, done):
         while not done.is_set():

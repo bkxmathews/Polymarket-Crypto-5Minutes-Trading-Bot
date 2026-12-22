@@ -6,7 +6,6 @@ import time
 from collections import deque
 from decimal import Decimal as D
 from pathlib import Path
-import sys
 from .market import require, number, MAX_AGE
 
 MARKET = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
@@ -235,7 +234,9 @@ class Router:
                             t = tapes.get(item.get("market"))
                             if t and not t.closed.is_set():
                                 try:
-                                    t.receive(item, time.time())
+                                    t.receive(
+                                        item, getattr(ws, "received", (time.time(),))[0]
+                                    )
                                     if last - connected_at >= 30:
                                         delay = 1
                                     self.error = None
@@ -263,10 +264,6 @@ def optional_connector():
     root = Path.home() / ".poly-practice" / "stream"
     if not (root / "enabled").is_file():
         return None
-    try:
-        sys.path.append(str(root))
-        from websockets.sync.client import connect
+    from .transport import Broker
 
-        return connect
-    except ImportError:
-        return None
+    return Broker(root) if (root / "websockets").is_dir() else None

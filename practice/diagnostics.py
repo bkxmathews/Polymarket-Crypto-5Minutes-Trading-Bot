@@ -40,6 +40,7 @@ def compact(hub):
         queue_peak=data["queue_peak"],
         errors=data["errors"],
         market_ws=data["market_ws"],
+        transport=data.get("transport"),
         assets={
             a: dict(
                 quality=v["quality"],

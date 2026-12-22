@@ -139,7 +139,7 @@ def authorized(secret, header):
 
 def disconnect(sock):
     try:
-        sock.shutdown(socket.SHUT_RDWR)
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
     except OSError:
         pass
 
@@ -189,6 +189,7 @@ class Probe:
                     return result
                 finally:
                     timer.cancel()
+                    timer.join()
 
 
 class Pulse:
