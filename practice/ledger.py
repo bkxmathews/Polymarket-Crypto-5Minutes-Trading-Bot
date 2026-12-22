@@ -1,4 +1,4 @@
-"""Single local simulated venue. BEGIN IMMEDIATE serializes workers and controls."""
+"""Single local simulated venue. Emergency admission is independent of the accounting writer."""
 
 import json
 import threading
@@ -11,11 +11,12 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal as D, ROUND_CEILING
 from .market import Market, require
 
-from . import migration
+from . import migration, emergency
 
 UNIT = 10**6
 OPEN = ("RESERVED", "ACK", "UNKNOWN")
 SCHEMA = """
+create table if not exists emergency_guard(id integer primary key check(id=1),ticket text not null,last_stop text);
 create table if not exists control(id integer primary key check(id=1),mode text,config text,epoch integer);
 create table if not exists sessions(id text primary key,started real,heartbeat real,latency real);
 create table if not exists decisions(id integer primary key,at real,asset text,data text);
@@ -119,9 +120,14 @@ def apply(db, oid):
     event(db, state, oid)
 
 
+class Connection(sqlite3.Connection):
+    admission = None
+
+
 class Ledger:
     def __init__(self, path):
         self.path = path
+        self.gate = emergency.shared(path)
         self.timing_lock = threading.Lock()
         self.write_ms = deque(maxlen=256)
         with closing(self.connect()) as db:
@@ -136,8 +142,15 @@ class Ledger:
                 (json.dumps(DEFAULT),),
             )
 
-    def connect(self):
-        db = sqlite3.connect(self.path, isolation_level=None, timeout=5)
+        with self.tx() as db:
+            self.gate.bootstrap(db)
+        self.reconcile_emergency()
+
+    def connect(self, timeout=5):
+        db = sqlite3.connect(
+            self.path, isolation_level=None, timeout=timeout, factory=Connection
+        )
+        db.gate = self.gate
         try:
             db.row_factory = sqlite3.Row
             db.execute("pragma foreign_keys=on")
@@ -147,12 +160,14 @@ class Ledger:
         return db
 
     @contextmanager
-    def tx(self, write=True):
-        with closing(self.connect()) as db:
+    def tx(self, write=True, *, timeout=5):
+        with closing(self.connect(timeout)) as db:
             start = time.monotonic()
             db.execute("begin immediate" if write else "begin")
             acquired = time.monotonic()
             yield db
+            if db.admission:
+                self.gate.admit(*db.admission)
             db.commit()
             if write:
                 with self.timing_lock:
@@ -162,6 +177,55 @@ class Ledger:
                             (time.monotonic() - acquired) * 1000,
                         )
                     )
+
+    def reconcile_emergency(self):
+        """Try once, never queue behind the accounting writer. Retry on later ticks."""
+        from .paper import interrupt
+
+        state = self.gate.status()
+        if not state["blocked"] or state["publishing"] or state["recorded"]:
+            return state
+        try:
+            with self.tx(timeout=0) as db:
+                with self.gate.mutex:
+                    record = self.gate.pending
+                    if not record or self.gate.publishing:
+                        return state
+                guard = db.execute(
+                    "select ticket,last_stop from emergency_guard"
+                ).fetchone()
+                control = db.execute("select mode,epoch from control").fetchone()
+                if not guard or not control or type(control["epoch"]) is not int:
+                    return self.gate.status()
+                ticket, last_stop = guard
+                mode, epoch = control
+                if ticket != record["id"] or mode != "KILL":
+                    db.execute("update control set mode='KILL',epoch=epoch+1")
+                    db.execute(
+                        "update emergency_guard set ticket=?,last_stop=?",
+                        (record["id"], record["id"]),
+                    )
+                    event(
+                        db,
+                        "EMERGENCY_RESTORE"
+                        if last_stop == record["id"]
+                        else record["kind"],
+                        f"{record['origin']} · anterior {mode} · versão {epoch + 1} · {record['id']} · solicitado {record['at']}",
+                    )
+                db.execute(
+                    "update orders set state='CANCELLED' where state in ('RESERVED','ACK')"
+                )
+                interrupt(db, "Emergência")
+            with self.gate.mutex:
+                if self.gate.pending is record:
+                    self.gate.logged = True
+        except (sqlite3.Error, OSError):
+            pass  # No acknowledgement on failed BEGIN, writes or commit.
+        return self.gate.status()
+
+    def stop_admissions(self, origin, kind="KILL"):
+        elapsed = self.gate.trip(origin, kind)
+        return dict(self.reconcile_emergency(), activation_ms=elapsed)
 
     def timings(self):
         from .feeds import percentiles
@@ -180,6 +244,7 @@ class Ledger:
         with self.tx() as db:
             m = intent.market
             clock = time.time() if now is None else now
+            emergency.protect(db)
             validate(db, intent, clock)
             if intent.requested is not None:
                 from .adaptive import VERSION
@@ -250,6 +315,9 @@ class Ledger:
 
     def ack(self, oid):
         with self.tx() as db:
+            if row(db, oid)["state"] != "RESERVED":
+                return False
+            emergency.protect(db)
             changed = db.execute(
                 "update orders set state='ACK' where id=? and state='RESERVED'", (oid,)
             )
@@ -267,6 +335,7 @@ class Ledger:
                 db.execute("update orders set state='CANCELLED' where id=?", (oid,))
                 event(db, "CANCELLED", oid)
                 return "CANCELLED"
+            emergency.protect(db)
             m = decode(order)
             ask = book.asks[0][0] if book.asks else None
             cap = D(order["cap"])
@@ -338,6 +407,8 @@ class Ledger:
                 event(db, "CANCELLED", oid)
 
     def recover(self):
+        self.gate.inspect()
+        self.reconcile_emergency()
         with self.tx() as db:
             require(
                 db.execute("pragma integrity_check").fetchone()[0] == "ok"

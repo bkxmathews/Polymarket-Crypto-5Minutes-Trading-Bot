@@ -22,6 +22,7 @@ from .settlement import stats
 
 
 def snapshot(store):
+    store.gate.inspect()
     now = time.time()
     with store.tx(False) as db:
         mode, c, epoch = control(db)
@@ -79,8 +80,10 @@ def snapshot(store):
                 o["diagnostic"]["reason"] = (
                     "Sem cotas até o limite. Registro antigo sem a segunda cotação."
                 )
+        state = store.gate.status()
         return dict(
-            mode=mode,
+            mode="KILL" if state["blocked"] else mode,
+            emergency=state,
             config=c,
             epoch=epoch,
             assets=ASSETS,
@@ -171,8 +174,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({}, 403)
             with srv.access.tx() as db:
                 db.execute("select 1 from sessions limit 1").fetchone()
-            with srv.store.tx(False) as db:
-                mode = control(db)[0]
+            if srv.store.gate.status()["blocked"]:
+                mode = "KILL"
+            else:
+                with srv.store.tx(False) as db:
+                    mode = control(db)[0]
             srv.pulse.beat("https", "RESPONDING")
             report = srv.pulse.snapshot()
             report.update(
@@ -190,6 +196,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/":
                 return self.login_form()
             return self.send({}, 401)
+        if self.path == "/emergency":
+            return self.send(
+                dict(emergency=self.server.store.gate.inspect(), csrf=session[2])
+            )
         if self.path == "/state":
             return self.send(dict(snapshot(self.server.store), csrf=session[2]))
         if self.path == "/agents":
@@ -284,11 +294,22 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(body)
             if data["action"] == "RUN":
                 require(self.server.worker.is_alive(), "Reinicie o servidor")
+                # A pre-upgrade client may only start an untouched profile.
+                data.setdefault("epoch", 0)
+                require(type(data["epoch"]) is int, "Atualize o painel")
             origin = f"HTTPS · IP {self.client_address[0]} · sessão {session[1]}"
-            command(
-                self.server.store, data["action"], data.get("settings"), origin=origin
+            state = command(
+                self.server.store,
+                data["action"],
+                data.get("settings"),
+                origin=origin,
+                ticket=data.get("ticket"),
+                expected_epoch=data.get("epoch"),
             )
             self.server.wake.set()
+            if data["action"] == "KILL":
+                ok = state["blocked"] and state["persisted"]
+                return self.send(dict(ok=ok, emergency=state), 200 if ok else 503)
         except Exception as e:
             return self.send(
                 dict(error=str(e) if type(e) is ValueError else "Comando recusado"), 400
@@ -508,6 +529,7 @@ class Runtime:
 
     def tick(self):
         old = self.server
+        old.store.reconcile_emergency()
         if not old.worker.is_alive():
             health.log(old.root, "ENGINE_EXIT")
             raise RuntimeError("Motor interrompido")

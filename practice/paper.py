@@ -3,7 +3,7 @@
 import json
 from dataclasses import asdict
 from decimal import Decimal as D
-from . import capital, adaptive
+from . import capital, adaptive, emergency
 from .ledger import UNIT, levels
 from .exits import walk
 from .market import require, number
@@ -67,6 +67,7 @@ def probes(db, m, h, books, c, now):
 
 
 def permitted(db, c, epoch):
+    emergency.protect(db)
     mode, actual, current = control(db)
     require(
         mode == "RUN" and c == actual and current == epoch,

@@ -98,16 +98,16 @@ function orderInfo(o){
 }
 function draw(){
  if(!data)return
- const d=data,a=d.account,mode=d.mode,c=d.config
+ const d=data,a=d.account,mode=d.emergency?.blocked?'KILL':d.mode,c=d.config
  const live=d.now-d.session.heartbeat<Math.max(c.interval+25,40)
- $('mode').textContent=live?names[mode]:'Heartbeat atrasado'
+ $('mode').textContent=live||mode==='KILL'?names[mode]:'Heartbeat atrasado'
  Array.from($('tabs').children).forEach((el,i)=>el.classList.toggle('active',tab===i))
  $('form').hidden=tab!==4
  if(!init)setup(d)
  const markets='<div class="cards">'+c.assets.map(market).join('')+'</div>'
  const status='<p class="sub">Heartbeat '+time(d.session.heartbeat)+' · Ciclo '+val(d.session.latency)+'s · Gamma + CLOB · '+c.assets.filter(x=>d.markets[x]?.online).length+'/'+c.assets.length+' atuais</p>'+(c.interval>=8?'<p class=sub>Intervalo ≥ validade do livro. Para reduzir lacunas, selecione 5 s em Configurações.</p>':'')
  let h=''
- if(tab===0)h=(mode==='KILL'?'<p>Novas entradas bloqueadas.</p><div class="actions"><button data-c="RESET">Desarmar e manter encerrado</button></div>':actions)+
+ if(tab===0)h=(mode==='KILL'?(d.emergency?.recorded&&d.emergency.persisted&&!d.emergency.publishing?'<div class="actions"><button data-c="RESET">Desarmar e manter encerrado</button></div>':''):actions)+
  '<div class="grid">'+metric('Saldo livre',cash(a.cash))+metric('Exposição',cash(a.exposure))+metric('PnL realizado',cash(a.pnl))+metric('Em aberto',a.slots)+'</div><h2>Monitoramento</h2>'+status+markets
  if(tab===1)h=status+markets+'<p class="sub">Preços de venda disponíveis por cota. Cotações antigas são apenas referência. Equilíbrio é a probabilidade mínima para cobrir preço limite e taxa estimada.</p>'
  if(tab===2)h='<h2>Últimas 100 intenções simuladas</h2>'+(d.orders.map(o=>'<article class="card"><div class="row"><h3>'+o.asset.toUpperCase()+' · '+o.side+'</h3><b>'+o.state+'</b></div><small>'+new Date(o.created*1000).toLocaleString('pt-BR')+' · '+o.id.slice(0,10)+'</small><p>Reserva inicial '+cash(o.budget)+' · Custo '+cash(o.spent)+'</p>'+orderInfo(o)+'<p>Cotas '+o.qty/1e6+' · Taxa '+cash(o.fees)+'</p>'+(o.sold?'<p>Vendidas '+o.sold/1e6+' · Restantes '+o.remaining/1e6+' · Crédito líquido '+cash(o.proceeds)+' · Taxa de saída '+cash(o.sale_fee)+'</p>':'')+'<p>Vencedor oficial '+esc(o.winner)+' · PnL '+(o.pnl===null?'—':cash(o.pnl))+'</p></article>').join('')||'Nenhuma ordem simulada.')
@@ -127,26 +127,69 @@ function draw(){
 }
 $('logout').onclick=()=>send('LOGOUT')
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+let sequence=0, csrf, stopping=0
+function showEmergency(e){
+ const el=$('emergency')
+ el.hidden=!e?.blocked
+ el.textContent=e?.blocked?[
+  'Bloqueio operacional ativado.',
+  e.persisted?'Emergência persistida.':e.publishing?'Persistência em andamento.':'Falha de persistência. Mantenha o serviço bloqueado e repita a parada após verificar o armazenamento.',
+  e.recorded?'Histórico registrado.':'Registro histórico pendente.',
+  'Operações já admitidas podem exigir reconciliação.'
+ ].join(' '):''
+}
+async function emergencyState(){
+ const r=await fetch('/emergency',{cache:'no-store',signal:AbortSignal.timeout(4000)})
+ if(r.status===401)location.replace('/')
+ if(!r.ok)throw Error('Sem confirmação de emergência')
+ const j=await r.json()
+ csrf=j.csrf
+ return j.emergency
+}
 async function send(action,settings){
+ const kill=action==='KILL'
+ if(kill){stopping++;sequence++;$('alert').textContent='Aguardando confirmação do bloqueio…'}
  try{
- const r=await fetch(action==='LOGOUT'?'/logout':'/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':data.csrf},body:JSON.stringify({action,settings})})
+ if(!csrf)await emergencyState()
+ const r=await fetch(action==='LOGOUT'?'/logout':'/control',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({action,settings,epoch:data?.epoch,ticket:data?.emergency?.ticket}),signal:AbortSignal.timeout(8000)})
  if(r.status===401||(r.ok&&action==='LOGOUT'))return location.replace('/')
  const j=await r.json()
- if(!r.ok)throw Error(j.error||'Ação recusada')
+ if(kill&&j.emergency){
+  showEmergency(j.emergency)
+  if(data){data.emergency=j.emergency;draw()}
+ }
+ if(!r.ok)throw Error(j.error||'Confirmação incompleta')
  $('alert').textContent=action==='SAVE'?'Preferências salvas.':''
  if(action==='SAVE')init=false
- await refresh()
- }catch(e){$('alert').textContent=e.message}
+ }catch(e){$('alert').textContent=kill?'Parada sem confirmação completa. Verifique o estado e repita se necessário.':e.message}
+ finally{if(kill)stopping--;if(!stopping)await refresh()}
 }
 async function refresh(){
+ if(stopping)return
+ const n=++sequence
  try{
  const r=await fetch('/state',{cache:'no-store',signal:AbortSignal.timeout(6000)})
  if(r.status===401)return location.replace('/')
  if(!r.ok)throw Error()
- data=await r.json()
+ const next=await r.json()
+ if(n!==sequence)return
+ data=next
+ csrf=data.csrf
+ showEmergency(data.emergency)
  if(tab===6)loadAgents()
  draw()
- }catch(e){$('mode').textContent='Sem conexão · estado desconhecido'}
+ }catch(e){
+ if(n!==sequence)return
+ $('mode').textContent='Painel indisponível · estado desconhecido'
+ try{
+  const state=await emergencyState()
+  if(n!==sequence)return
+  showEmergency(state)
+  if(state.blocked)$('mode').textContent='Emergência'
+ }catch{
+  if(n===sequence){$('emergency').hidden=false;$('emergency').textContent='Sem confirmação atual do bloqueio.'}
+ }
+ }
 }
 let telemetry=null,fetchingAgents=false
 refresh()

@@ -6,6 +6,7 @@ from decimal import Decimal as D, ROUND_CEILING
 from .market import require, number
 from .ledger import UNIT, event, decode
 from .risk import control
+from .emergency import protect
 from .quant import VERSION
 
 
@@ -104,6 +105,7 @@ def plan(pos, m, b, p, feat, c, now):
 def execute(store, m, b, p, feat, epoch, expected, original, now=None):
     """Recheck version, inventory, signal, bids and net edge inside the transaction."""
     with store.tx() as db:
+        protect(db)
         now = time.time() if now is None else now
         mode, c, version = control(db)
         require(

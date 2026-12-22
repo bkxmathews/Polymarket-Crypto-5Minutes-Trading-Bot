@@ -532,6 +532,8 @@ class Engine:
             event(db, "SHADOW_RESULT", json.dumps(trace))
 
     def cycle(self):
+        self.store.gate.inspect()
+        self.store.reconcile_emergency()
         now = time.time()
         with self.store.tx(False) as db:
             mode, c, epoch = control(db)
@@ -621,12 +623,7 @@ class Engine:
                 delay = self.cycle()
                 delay = max(0.5, delay - (time.monotonic() - t0))
             except Exception as e:
-                with self.store.tx() as db:
-                    db.execute("update control set mode='KILL',epoch=epoch+1")
-                    from .paper import interrupt
-
-                    interrupt(db, "Falha do motor")
-                    event(db, "FAIL_SAFE", reason(e))
+                self.store.stop_admissions("Falha do motor · " + reason(e), "FAIL_SAFE")
                 return
             wake.wait(delay)
             wake.clear()

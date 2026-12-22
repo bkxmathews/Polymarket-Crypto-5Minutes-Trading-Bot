@@ -1,0 +1,73 @@
+Fase 6.3.1 | Linux Cloud | perfis descartáveis | base 4f90efc8fdb9e36ec7253ead0eaec58ee9dd8cfc
+R2 da auditoria pré-7 | controle.py | SHA256 db0ebfb02b5f10a32c16f7f826cd3466d2f905c7ce958fd723da4ca78214b6ac
+Antes
+lock (400, b'{"error": "Comando recusado"}') 5.01
+mode RUN
+retry (200, b'{"ok": true}')
+mode KILL
+run without reset 400
+Depois | identificadores efêmeros omitidos
+lock (200, b'{"ok": true, "emergency": {"blocked": true, "persisted": true, "recorded": false, "fault": null, "ticket": "[omitido]", "incident": "[omitido]", "publishing": false, "activation_ms": 0.012318}}') 0.003
+mode KILL
+retry (200, b'{"ok": true, "emergency": {"blocked": true, "persisted": true, "recorded": true, "fault": null, "ticket": "[omitido]", "incident": "[omitido]", "publishing": false, "activation_ms": 0.007251}}')
+mode KILL
+run without reset 400
+/usr/bin/python3 -I -S tools/phase631_probe.py
+{
+  "python": "3.13.5",
+  "tls": "OpenSSL 3.5.7 9 Jun 2026",
+  "sqlite": "3.46.1",
+  "n": 100,
+  "disposable": true,
+  "memory_ms": {
+    "p50": 0.008262,
+    "p95": 0.010446,
+    "p99": 0.011417,
+    "p100": 0.038468
+  },
+  "https_ms": {
+    "p50": 3.574666,
+    "p95": 6.5198,
+    "p99": 9.88187,
+    "p100": 13.498484
+  },
+  "recorded_once": 100,
+  "integrity": "ok"
+}
+venv/bin/python -W always::ResourceWarning -m pytest -q
+........................................................................ [ 40%]
+..................................................................... [ 78%]
+......................................                                   [100%]
+179 passed, 3 subtests passed in 77.06s (0:01:17)
+/usr/bin/python3 -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6 tests.test_ingestion tests.test_phase62 tests.test_emergency
+.....................Use python -I -S run.py sem argumentos
+..........................................................................................................................................
+----------------------------------------------------------------------
+Ran 159 tests in 50.254s
+
+OK
+/usr/bin/python3 -W always::ResourceWarning -m unittest tests.test_emergency
+.........................
+----------------------------------------------------------------------
+Ran 25 tests in 3.271s
+
+OK
+python -W always::ResourceWarning tools/mobile_smoke.py [IPv4 privado Cloud]
+Agents tab active, HTTPS PAUSE and matched scores verified
+Browser closed, new decisions 4
+OK 360px tabs, controls, emergency reload
+git archive 4f90efc8fdb9e36ec7253ead0eaec58ee9dd8cfc practice tests | dois perfis criados com tests.test_phase3.Phase3.buy e risk.command na base, depois Ledger.recover na versão nova
+6.2 -> 6.3.1 KILL recover twice, integrity ok, old tables 16 old events intact 6 orders 1 fills 1 receipts 1
+6.2 -> 6.3.1 PAUSE recover twice, integrity ok, old tables 16 old events intact 6 orders 1 fills 1 receipts 1
+SHA-256 fontes das duas suítes finais
+61eb933dedb07725188f03d0f7862ee3b8553b2a36a09b558bd40dfcdd86f62a  practice/emergency.py
+43125a6259e5adabc252e94ea74ab9f91df4d8bd58e8d16935faffc83761eeee  practice/ledger.py
+30fd5a887131d72d9a891613d9b1415ebb800a1750130381ed07f0ef2794e02f  practice/risk.py
+653aaee304a5e1b31d8cd04559821b794206d1f03a690ed583768ad5aade5196  practice/web.py
+a2deb37d7d8b803ca1ea28fa662cee85bef8587b21db45f9e79b19ce1c3a76d1  practice/engine.py
+9beb4f9c29aaa32cce418d545c9f171b27f34ca6531d9a35369968692f098952  practice/exits.py
+a3df96fd74f7b28cd0b92b0985e9bcb561bb4e58282d92b685bf9ee3fbec36c9  practice/paper.py
+51ca28644eba4e939bb5f1faf6d9a8da9fad58e8f6e8bcefe513a494fb88f5ba  practice/index.html
+1d667d5ead241906658b6fbf8c677438e4951eb5a96bd9e580a6dd876bc2134d  practice/app.js
+27c18439045e7e1e1603396b81d40e272cab584c526fb5bbc47c92607fbe6e49  tests/test_emergency.py
+e5c11480425184ab478d72ae409bf89184fcc560e74d9d2611a81e2d66ab4e03  tools/phase631_probe.py

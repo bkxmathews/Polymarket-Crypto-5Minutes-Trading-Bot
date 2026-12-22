@@ -1,6 +1,7 @@
 import json
 from decimal import Decimal as D
 from .ledger import OPEN, UNIT, event
+from . import emergency
 from .market import ASSETS, number, require
 
 DEFAULT = dict(
@@ -92,25 +93,58 @@ def config(raw, *, stored=False):
 
 def control(db):
     r = db.execute("select * from control").fetchone()
-    return r["mode"], config(json.loads(r["config"]), stored=True), r["epoch"]
+    gate = getattr(db, "gate", None)
+    mode = "KILL" if gate and gate.status()["blocked"] else r["mode"]
+    return mode, config(json.loads(r["config"]), stored=True), r["epoch"]
 
 
-def command(store, action, settings=None, *, origin="Processo local"):
+def command(
+    store,
+    action,
+    settings=None,
+    *,
+    origin="Processo local",
+    ticket=None,
+    expected_epoch=None,
+):
+    if action == "KILL":
+        return store.stop_admissions(origin)
     with store.tx() as db:
+        if action != "RESET":
+            emergency.protect(db)
         mode, c, epoch = control(db)
+        if expected_epoch is not None:
+            require(
+                type(expected_epoch) is int and expected_epoch == epoch,
+                "Controle alterado. Atualize o painel.",
+            )
         mode_before = mode
         require(
-            action in ("RUN", "STOP", "KILL", "PAUSE", "RESET", "SAVE"),
+            action in ("RUN", "STOP", "PAUSE", "RESET", "SAVE"),
             "Comando inválido",
         )
         if action == "SAVE":
             require(mode != "RUN", "Pause antes de configurar")
             c = config(settings)
         elif action == "RESET":
-            require(mode == "KILL", "Sem emergência")
+            state = store.gate.inspect()
+            require(
+                mode == "KILL"
+                and state["blocked"]
+                and state["persisted"]
+                and state["recorded"]
+                and not state["publishing"]
+                and ticket == state["ticket"]
+                and db.execute("select mode from control").fetchone()[0] == "KILL"
+                and db.execute("select ticket from emergency_guard").fetchone()[0]
+                == state["incident"],
+                "Emergência alterada ou pendente",
+            )
+            clear = emergency._record("CLEAR", "Desarme autenticado")
+            db.execute("update emergency_guard set ticket=?", (clear["id"],))
             mode = "STOP"
         else:
-            require(mode != "KILL" or action == "KILL", "Emergência bloqueada")
+            require(mode != "KILL", "Emergência bloqueada")
             if action == "RUN":
                 require(
                     money(c["stake"]) == UNIT,
@@ -128,7 +162,21 @@ def command(store, action, settings=None, *, origin="Processo local"):
             "update control set mode=?,config=?,epoch=?",
             (mode, json.dumps(c), epoch + 1),
         )
-        event(db, action, f"{origin} · anterior {mode_before} · versão {epoch + 1}")
+        detail = f"{origin} · anterior {mode_before} · versão {epoch + 1}"
+        if action == "RESET":
+            detail += " · STOP gravado, desarme sujeito à confirmação independente"
+        event(db, action, detail)
+    if action == "RESET":
+        try:
+            store.gate.reset(ticket, clear)
+        except emergency.Blocked:
+            # STOP was committed, but the independent release failed or lost
+            # to a newer KILL. Reassert KILL even on the same running worker.
+            with store.gate.mutex:
+                if store.gate.pending and store.gate.pending["revision"] == ticket:
+                    store.gate.logged = False
+            store.reconcile_emergency()
+            raise
 
 
 def account(db, now):
