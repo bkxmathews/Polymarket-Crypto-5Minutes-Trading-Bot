@@ -117,9 +117,11 @@ assert not ({'web3','py_clob_client_v2','py_clob_client','redis','dotenv','nauti
             ):
                 e.scan("btc", "RUN", config({}), 1)
         view = snapshot(s)
-        self.assertEqual(len(view["orders"]), 1)
-        self.assertEqual(view["orders"][0]["state"], "FILLED")
-        self.assertEqual(view["stats"][0]["n"], 0)
+        # V2 momentum alone used to trigger an unvalidated exploratory purchase.
+        self.assertEqual(view["orders"], [])
+        self.assertEqual(view["markets"]["btc"]["signal"], "ABSTER")
+        self.assertEqual(view["markets"]["btc"]["legacy"]["signal"], "UP")
+        self.assertEqual(view["stats"], [])
         self.assertEqual(view["account"]["pnl"], 0)
 
     def test_temporal_validation(self):

@@ -1,0 +1,124 @@
+[
+  {
+    "slug": "btc-updown-5m-1797905700",
+    "condition": "0x010db4c941b1c9507b6d8f73f9a13b82e4000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.001",
+    "rate": "0.05",
+    "fee_data": {
+      "r": "0.05",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "error": "UP \u00b7 lado vazio \u00b7 149 compras / 0 vendas"
+  },
+  {
+    "slug": "eth-updown-5m-1797905700",
+    "condition": "0x01121dc5af013f6035cd06bd95863318df000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.001",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "error": "UP \u00b7 lado vazio \u00b7 82 compras / 0 vendas"
+  },
+  {
+    "slug": "sol-updown-5m-1797905700",
+    "condition": "0x01419e021c83bcfa366a654f654499a790000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.001",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "ask": "0.9",
+    "minimum": "5"
+  },
+  {
+    "slug": "xrp-updown-5m-1797905700",
+    "condition": "0x014e0cefee3eca5301413e44a61d77a020000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.001",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "ask": "0.94",
+    "minimum": "5"
+  },
+  {
+    "slug": "doge-updown-5m-1797905700",
+    "condition": "0x013d57b3d3f8b96f74956d9ddd8d841199000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.001",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "error": "UP \u00b7 lado vazio \u00b7 16 compras / 0 vendas"
+  },
+  {
+    "slug": "hype-updown-5m-1797905700",
+    "condition": "0x01d9b1879c12c2628127b559c3ac39457c000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.001",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "error": "UP \u00b7 lado vazio \u00b7 24 compras / 0 vendas"
+  },
+  {
+    "slug": "bnb-updown-5m-1797905700",
+    "condition": "0x019802e63764f392ad204ec2e0037a5071000000000000000000000000000000",
+    "gamma_min": 5,
+    "clob_min": 5,
+    "mos": 5,
+    "gamma_tick": "0.01",
+    "clob_tick": "0.001",
+    "rate": "0.01",
+    "fee_data": {
+      "r": "0.01",
+      "e": 1,
+      "to": true
+    },
+    "tokens_match": true,
+    "ask": "0.999",
+    "minimum": "5"
+  }
+]

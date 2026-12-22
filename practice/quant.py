@@ -41,7 +41,7 @@ def predict(db, m, up, down, now):
     band = int(prior * 10)
     rows = list(
         db.execute(
-            """select f.start,o.observed,o.winner from forecasts f join outcomes o using(cid)
+            """select f.start,o.observed,o.winner,f.details from forecasts f join outcomes o using(cid)
     where f.version=? and f.asset=? and f.horizon=? and f.band=? and f.start+300<=?
     and f.at>=f.start and f.at<f.start+300 and o.observed>=f.start+300 and o.observed<? and f.cid!=? order by f.start desc limit 400""",
             (VERSION, m.asset, horizon, band, now, now, m.cid),
@@ -64,7 +64,23 @@ def predict(db, m, up, down, now):
             confidence = "intervalos compatíveis"
         else:
             confidence = "instável"
+    # Evaluate the frozen training estimate on later markets at identical horizons.
+    model_loss = market_loss = None
+    if len(train) >= 80 and len(validation) == 40:
+        refs = [
+            json.loads(r["details"]).get("forecast", {}).get("prior")
+            for r in validation
+        ]
+        if all(v is not None for v in refs):
+            labels = [int(r["winner"] == "UP") for r in validation]
+            model_loss = sum((p - y) ** 2 for y in labels) / 40
+            market_loss = (
+                sum((number(q, 0, 1) - y) ** 2 for q, y in zip(refs, labels)) / 40
+            )
     return dict(
+        model_brier=model_loss,
+        market_brier=market_loss,
+        beats_market=model_loss is not None and model_loss < market_loss,
         quality=dict(
             skew=round(abs(up.stamp - down.stamp), 3),
             age=round(now - min(up.stamp, down.stamp), 3),

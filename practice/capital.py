@@ -84,7 +84,21 @@ def fill_history(db, asset, side, band, now):
     ]
 
 
-def size(a, c, asset, price, rate, lower, uncertainty, rms, depth, latency, capacities):
+def size(
+    a,
+    c,
+    asset,
+    price,
+    rate,
+    lower,
+    uncertainty,
+    rms,
+    depth,
+    latency,
+    capacities,
+    *,
+    phase5=False,
+):
     cost = price + rate * price * (1 - price)
     edge = lower - cost
     bounds = limits(a, c, asset)
@@ -99,8 +113,19 @@ def size(a, c, asset, price, rate, lower, uncertainty, rms, depth, latency, capa
     kelly = max(D(0), edge / (1 - cost))
     weights = a.get("correlations", {})
     cluster = 1 + a["slots"] - len(weights) + sum(r["weight"] for r in weights.values())
-    fraction = min(D(".025"), kelly / 4) * (1 - uncertainty) / (1 + 10 * rms) / cluster
-    bounds.update(kelly=int(a["cash"] * fraction), depth=int(depth * UNIT / 4))
+    fraction = (
+        min(
+            number(c["risk_fraction" if phase5 else "lab_fraction"]),
+            kelly * number(c["kelly"]),
+        )
+        * (1 - uncertainty)
+        / (1 + 10 * rms)
+        / cluster
+    )
+    bounds.update(
+        kelly=int(a["cash"] * fraction),
+        depth=int(depth * UNIT * number(c["depth_fraction"])),
+    )
     amount = max(0, min(bounds.values())) // 10000 * 10000
     n = len(capacities)
     wins = sum(x >= max(UNIT, amount) for x in capacities)
@@ -119,8 +144,8 @@ def size(a, c, asset, price, rate, lower, uncertainty, rms, depth, latency, capa
     )
     if latency > 2000:
         return dict(info, reason="Latência acima de 2 s")
-    if edge <= D(".01"):
-        return dict(info, reason="Margem conservadora até 0,01")
+    if edge <= number(c["edge"]):
+        return dict(info, reason="Margem conservadora insuficiente")
     if amount < UNIT:
         return dict(info, reason="Orçamento abaixo de US$ 1")
     if fill is None or fill < D(".50"):

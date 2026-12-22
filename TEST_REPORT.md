@@ -1,5 +1,26 @@
 # Validação integrada V2
 
+## Fase 5 • Política de limite com EV conservador
+
+[Auditoria, fontes e restrições](PHASE5.md). Validação em Linux Cloud x86_64. Não houve execução desta fase no Android físico. A aprovação anterior de 82 testes no aparelho foi informada pelo proprietário para o commit 1221583.
+
+|Comando|Resultado final|
+|---|---|
+|venv/bin/python -W always::ResourceWarning -m pytest -q, CPython 3.12.14|[117 testes e 3 subtestes passaram em 63,79 s](validation/phase5-full.txt)|
+|Suíte leve abaixo, CPython 3.13.5|[97 testes em 38,796 s](validation/phase5-light.txt)|
+|python -W always::ResourceWarning tools/mobile_smoke.py IP_PRIVADO, Chromium Linux a 360 px|[Login, abas, laboratório, controles, emergência, sessão e novas decisões após fechar navegador](validation/phase5-mobile.txt)|
+|python -I -S tools/phase5_public.py|[Metadados de sete mercados, 14 livros em uma janela](validation/phase5-books.json)|
+
+```sh
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes
+```
+
+A suíte leve inclui os 82 testes anteriores, cinco testes de cotações e dez testes novos. A suíte completa contém a leve. Sem ResourceWarning nas execuções finais. Os testes de subprocesso continuam simulando a ausência de os.link. Nenhuma ordem externa foi enviada.
+
+O antigo teste de integração esperava uma compra após quatro cotações sem previsão validada. Agora exige o sinal legado UP, abstenção principal e zero ordens. O novo teste integrado F5 usa histórico sintético explicitamente separado, valida reserva e preenchimento, carteira independente, venda parcial, recuperação e consistência do histórico. O teste de Kelly conserva a verificação do teto US$ 1 quando configurado e cobre também o novo perfil. A primeira execução completa revelou uma etapa de risco desnecessária no modo PAUSE. A correção preservou o teste de telemetria original. O diagnóstico de aquecimento do histórico também foi restaurado.
+
+Os testes novos incluem identificador de janela, mínimos variáveis e monetário local, grade, arredondamento de taxas, preço superior a 0,65, lado DOWN, informação futura, falta de amostra, reversão e veto sem vantagem. Não comprovam lucro nem mínimas da bolsa em modalidades sem documentação confirmada.
+
 ## Fase 4.1.1 • Publicação da chave no Termux
 
 [Resultados registrados](validation/phase411.txt) · [Atualização do servidor](ANDROID_INSTALL.md)

@@ -139,14 +139,19 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), (
                 name
             )
+        page.get_by_text("Desempenho", exact=True).click()
+        page.get_by_text("Comparar estratégias", exact=True).click()
+        page.get_by_text("Aguardando primeira amostra F5.", exact=True).wait_for(
+            timeout=4000
+        )
         page.get_by_text("Configurações", exact=True).click()
         assert not page.locator("#adaptive").is_checked()
         page.locator("#adaptive").check()
         page.locator("#aeth").check()
-        page.locator("#fstake").fill("2")
+        page.locator("#fper_order").fill("20")
         page.get_by_text("Salvar parâmetros").click()
         page.get_by_text("Limites incompatíveis").wait_for(timeout=3000)
-        page.locator("#fstake").fill("1")
+        page.locator("#fper_order").fill("4")
         page.get_by_text("Salvar parâmetros").click()
         page.get_by_text("Preferências salvas.").wait_for(timeout=3000)
         assert page.evaluate("fetch('/state').then(r=>r.json())")["config"][

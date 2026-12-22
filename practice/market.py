@@ -71,6 +71,9 @@ def contract(m, asset, start):
         and m["slug"] == f"{asset}-updown-5m-{start}",
         "Contrato incorreto",
     )
+    if m.get("eventStartTime"):
+        opening = datetime.fromisoformat(m["eventStartTime"].replace("Z", "+00:00"))
+        require(opening.tzinfo and opening.timestamp() == start, "Abertura divergente")
     end = datetime.fromisoformat(m["endDate"].replace("Z", "+00:00"))
     require(end.tzinfo and end.timestamp() == start + 300, "Janela incorreta")
     require(

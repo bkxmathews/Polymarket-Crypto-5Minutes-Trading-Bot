@@ -1,10 +1,12 @@
 # Intervalo 5m • Polymarket em prática
 
-**[Fase 4.1 · Resiliência do HTTPS](PHASE41.md)** · [Atualização Termux](ANDROID_INSTALL.md) · [Testes na Cloud](TEST_REPORT.md). Validação física da recuperação pendente.
+**[Fase 5 · Estratégia adaptativa simulada](PHASE5.md)** · [Atualização no Termux](ANDROID_INSTALL.md) · [Resultados](TEST_REPORT.md). Sem entradas exploratórias na carteira principal. Perfis anteriores mantêm seus limites. Confira Configurações e Desempenho → Comparar estratégias. Validação física da F5 pendente.
 
-**[Fase 4 · Pesquisa de previsão e capital](PHASE4.md)** · A carteira principal permanece fixa em US$ 1. O dimensionamento adaptativo opera apenas em carteiras de pesquisa isoladas. [Atualizar pelo Termux](ANDROID_INSTALL.md#fase-4) · [Evidências](TEST_REPORT.md).
+**[Fase 4.1 · Resiliência do HTTPS](PHASE41.md)** · [Atualização Termux](ANDROID_INSTALL.md) · [Testes na Cloud](TEST_REPORT.md). O proprietário confirmou a Fase 4.1.1 no aparelho.
 
-**[Fase 3.1 · Servidor Android](PHASE31.md)** · [Instalação e atualização com backup](ANDROID_INSTALL.md) · [Pesquisa quantitativa](PHASE3.md). HTTPS obrigatório, acesso privado por navegador e prática exclusiva com US$ 1.
+**[Fase 4 · Pesquisa de previsão e capital](PHASE4.md)** · Referência histórica do laboratório anterior à F5. [Atualizar pelo Termux](ANDROID_INSTALL.md#fase-4) · [Evidências](TEST_REPORT.md).
+
+**[Fase 3.1 · Servidor Android](PHASE31.md)** · [Instalação e atualização com backup](ANDROID_INSTALL.md) · [Pesquisa quantitativa](PHASE3.md). HTTPS obrigatório, acesso privado por navegador e prática exclusiva.
 
 Simulador local para mercados de cinco minutos de BTC, ETH, SOL, XRP, DOGE, HYPE e BNB. Interface em português. Somente consultas públicas e execuções fictícias. O sistema inicia encerrado. Sem chaves, assinatura, resgate, Redis, modelo pago ou Martingale. Não há implementação de modo real nesta versão.
 
@@ -19,7 +21,7 @@ bash server.sh setup
 bash server.sh start
 ```
 
-O padrão é https://127.0.0.1:8501 no mesmo dispositivo. Para dois aparelhos, configure o IP privado durante o setup conforme o guia Android. Selecione ativos em Configurações e pressione Iniciar. BTC é o ativo inicial e a stake é fixa em US$ 1. O painel é servido por Python e JavaScript local. Substitui o Streamlit para dispensar o conjunto de dependências nativas no Android. Os dados persistem em ~/.poly-practice/practice.sqlite.
+O padrão é https://127.0.0.1:8501 no mesmo dispositivo. Para dois aparelhos, configure o IP privado durante o setup conforme o guia Android. Selecione ativos em Configurações e pressione Iniciar. BTC é o ativo inicial. A prática agora dimensiona por risco e pode se abster. O painel é servido por Python e JavaScript local. Substitui o Streamlit para dispensar o conjunto de dependências nativas no Android. Os dados persistem em ~/.poly-practice/practice.sqlite.
 
 ## Desenvolvimento
 

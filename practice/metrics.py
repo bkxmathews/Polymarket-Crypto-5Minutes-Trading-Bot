@@ -35,7 +35,7 @@ class Portfolio:
         self.cashflows.extend(delta)
         if r["winner"] or r["sold"] == r["qty"]:
             self.net.append(sum(y for _, y in delta))
-        if r["strategy"] == "adaptive":
+        if r["strategy"] in ("adaptive", "phase5"):
             p = float(
                 json.loads(r["reason"])["evidence"]["prediction"][r["side"].lower()]
             )
@@ -109,12 +109,25 @@ class Score:
 
 def compare(db, now):
     portfolios = {}
+    from .capital import balance
+
+    start = db.execute(
+        """select min(at) from lab_samples where data like '%"phase5":%' and at<=?""",
+        (now,),
+    ).fetchone()[0]
+    comparison = {}
     for arm in ARMS:
+        window = Portfolio()
         groups = defaultdict(Portfolio)
         groups["all"]
         for r in positions(db, arm, now):
+            if start is not None and r["at"] >= start:
+                window.add(r)
             groups["all"].add(r)
             groups[r["asset"]].add(r)
+        comparison[arm] = dict(
+            window.summarize(), exposure_micro=balance(db, arm, now)["exposure"]
+        )
         portfolios[arm] = {key: value.summarize() for key, value in groups.items()}
     scores = defaultdict(Score)
     reasons = Counter()
@@ -147,6 +160,15 @@ def compare(db, now):
         if not r["winner"]:
             continue
         resolved += 1
+        if "phase5" in data:
+            for name, q in (
+                ("f5_consensus", data["prior"]),
+                ("f5_statistical", data["phase3"]),
+            ):
+                for group in ("all", r["asset"]):
+                    scores[(group, r["horizon"], name)].add(
+                        float(q), int(r["winner"] == "UP")
+                    )
         if "up" not in p:
             continue
         # All scores below refer to exactly the same later, labeled snapshots.
@@ -175,5 +197,7 @@ def compare(db, now):
         adaptive_decisions=dict(decisions),
         paired_scores=table,
         shadow=portfolios,
+        comparison_since=start,
+        comparison=comparison,
         latest=last,
     )

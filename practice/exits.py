@@ -9,13 +9,13 @@ from .risk import control
 from .quant import VERSION
 
 
-def walk(b, qty, floor, rate):
+def walk(b, qty, floor, rate, *, lot=1):
     rows = []
     remaining = qty
     for price, size in b.bids:
         if price < floor or remaining <= 0:
             break
-        q = min(remaining, int(size * UNIT))
+        q = min(remaining, int(size * UNIT)) // lot * lot
         gross = int(q * price)
         charge = int(
             (q * price * (1 - price) * rate).to_integral_value(rounding=ROUND_CEILING)
@@ -55,8 +55,9 @@ def plan(pos, m, b, p, feat, c, now):
         prior = None
     upper = p["high"] if sign == 1 else 1 - p["low"]
     current = p[side.lower()]
-    floor = max(b.tick, b.bids[0][0] - number(c["slip"]))
-    proceeds = walk(b, pos["qty"], floor, m.fee)
+    floor = max(b.tick, b.bids[0][0] - (number(c["slip"]) // b.tick) * b.tick)
+    lot = UNIT // 100 if entry.get("requested") else 1
+    proceeds = walk(b, pos["qty"], floor, m.fee, lot=lot)
     qty = proceeds["sold"]
     basis = pos["spent"] * qty // pos["qty"]
     # Compare net sale credit to an optimistic estimate of holding a share.
@@ -66,6 +67,7 @@ def plan(pos, m, b, p, feat, c, now):
         floor=floor,
         net=proceeds["net"],
         sellable=qty,
+        lot=lot,
         bid=b.bids[0][0],
         upper=upper,
         entry=prior,
@@ -75,7 +77,9 @@ def plan(pos, m, b, p, feat, c, now):
         maximum_loss=pos["spent"],
         remaining=feat["remaining"],
     )
-    if not p["validated"] or prior is None or not 0 <= D(prior) <= 1:
+    if entry.get("requested") and not p.get("beats_market"):
+        reason = "Validação inferior ao consenso"
+    elif not p["validated"] or prior is None or not 0 <= D(prior) <= 1:
         reason = "Sem validação ou referência de entrada"
     elif not (20 <= feat["remaining"] <= 270 and now - pos["created"] >= 10):
         reason = "Janela ou espera mínima"
@@ -135,9 +139,20 @@ def execute(store, m, b, p, feat, epoch, expected, original, now=None):
             and 0 <= p["low"] <= p["up"] <= p["high"] <= 1,
             "Previsão inválida",
         )
+        if json.loads(pos["evidence"] or "{}").get("requested"):
+            require(
+                p["at"] + 0.25 <= b.stamp <= now,
+                "Venda exige nova cotação após latência",
+            )
         current = plan(pos, m, b, p, feat, c, now)
         require(current["decision"] == "VENDER", "Reavaliação vetou saída")
-        receipt = walk(b, pos["qty"], max(expected["floor"], current["floor"]), m.fee)
+        receipt = walk(
+            b,
+            pos["qty"],
+            max(expected["floor"], current["floor"]),
+            m.fee,
+            lot=current["lot"],
+        )
         q = receipt["sold"]
         require(
             q > 0 and receipt["net"] > (current["upper"] + D(".01")) * q,

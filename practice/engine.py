@@ -5,13 +5,13 @@ from datetime import datetime
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from .market import MAX_AGE, GAMMA, contract, book, get, array, number, require
-from .evaluation import estimate
+from . import adaptive, charts
 from .strategy import analyze, audit
 from .ledger import event, decode
 from . import quant, underlying, exits
 from .market import CLOB, winner
 from .telemetry import stage
-from .risk import control
+from .risk import control, account
 from .settlement import settle
 
 
@@ -141,7 +141,7 @@ class Engine:
             slip_limit=c["slip"],
             price_limit=c["price"],
             interval=c["interval"],
-            stake=c["stake"],
+            legacy_stake=c["stake"],
         )
         try:
             with stage(data, 1, dict(asset=a, start=start)) as log:
@@ -150,6 +150,11 @@ class Engine:
                 m = contract(raw, a, start)
                 up, down = pair(m, data)
                 now = time.time()
+                if raw.get("orderMinSize") is not None:
+                    require(
+                        up.minimum == down.minimum == number(raw["orderMinSize"]),
+                        "Mínimos Gamma/CLOB divergentes",
+                    )
                 up.verify(m, "UP", now)
                 down.verify(m, "DOWN", now)
                 data.update(
@@ -169,6 +174,7 @@ class Engine:
                     age=round(now - data["stamp"], 3),
                     levels=[data["up_levels"], data["down_levels"]],
                 )
+            acquisition_ms = round((time.monotonic() - clock) * 1000)
             key = (m.cid, epoch)
             old, history = self.history.get(a, (None, []))
             if old != key:
@@ -184,14 +190,23 @@ class Engine:
             history = [(ts, p) for ts, p in history if 0 < now - ts <= 60]
             data["history"] = len(history)
             with stage(data, 2, dict(history=len(history), mid=up.mid)) as log:
-                intent, info = analyze(m, up, down, history, now, c, epoch)
+                legacy = dict(c, price=min(number(c["price"]), number(".65")))
+                _, info = analyze(m, up, down, history, now, legacy, epoch)
                 feat = quant.features(m, up, down, history, now)
                 log.update(
                     decision=info["signal"], reason=info["reason"], features=feat
                 )
             self.history[a] = (key, (history + [(now, up.mid)])[-30:])
             self.last_stamp[a] = up.stamp
-            data.update(info)
+            data.update(
+                {
+                    k: v
+                    for k, v in info.items()
+                    if k
+                    in ("pressure", "volatility", "momentum", "history", "required")
+                }
+            )
+            data["legacy"] = info
             with stage(data, 3, dict(up=up.mid, down=down.mid)) as log:
                 with self.store.tx(False) as db:
                     p = quant.predict(db, m, up, down, now)
@@ -247,9 +262,68 @@ class Engine:
                 raw.get("eventMetadata", {}).get("priceToBeat")
                 if isinstance(raw.get("eventMetadata"), dict)
                 else None,
-                round((time.monotonic() - clock) * 1000),
+                acquisition_ms,
             )
+            tape = self.lab.tapes.get(a)
+            spot = charts.underlying(
+                tape.snapshot(now, sample[-2]) if tape and tape.m == m else {}, now
+            )
+
+            def select(db, at):
+                return adaptive.choose(
+                    db,
+                    m,
+                    up,
+                    down,
+                    p,
+                    feat,
+                    c,
+                    epoch,
+                    at,
+                    account(db, at),
+                    round((time.monotonic() - clock) * 1000),
+                    spot,
+                )
+
+            intent = None
+            if recorded and mode == "RUN" and needs_confirmation:
+                confirm_pair(m, up, down, c, data)
+            if recorded and not pos and mode == "RUN":
+                with stage(data, 6, dict(policy=adaptive.VERSION, mode=mode)) as log:
+                    with self.store.tx(False) as db:
+                        intent, decision = select(db, now)
+                    data.update(decision)
+                    log.update(decision=decision["signal"], reason=decision["reason"])
+            else:
+                data.update(
+                    policy=adaptive.VERSION,
+                    spot=spot,
+                    reason="Posição aberta" if pos else "Aguardar novo horizonte",
+                )
+            data["calibration"] = {
+                k: p.get(k)
+                for k in (
+                    "prior",
+                    "up",
+                    "low",
+                    "high",
+                    "train",
+                    "validation",
+                    "model_brier",
+                    "market_brier",
+                    "beats_market",
+                )
+            }
+            if not recorded:
+                intent = None
+                data.update(
+                    signal="ABSTER",
+                    reason=info["reason"]
+                    if feat["observations"] < 4
+                    else "Aguardar novo horizonte",
+                )
             if pos and mode == "RUN":
+                data["signal"] = "MANTER"
                 original = up if pos["side"] == "UP" else down
                 with stage(
                     data, 6, dict(position=pos["id"], enabled=c["adaptive_exit"])
@@ -268,7 +342,7 @@ class Engine:
                     )
                 if c["adaptive_exit"] and proposal["decision"] == "VENDER":
                     with stage(data, 7, dict(sale=pos["id"])) as log:
-                        if needs_confirmation:
+                        if needs_confirmation and not data.get("confirmed"):
                             confirm_pair(m, up, down, c, data)
                         time.sleep(0.25)
                         latest = book(m, pos["side"])
@@ -298,21 +372,9 @@ class Engine:
                             ).fetchone(),
                             "Rodada já processada",
                         )
-                        research = estimate(db, a, intent.side, intent.cap, m.fee, now)
-                        data.update(research)
-                        if "lower_edge" in research:
-                            require(
-                                research["stable"] and research["lower_edge"] > 0,
-                                "Margem incerta ou insuficiente",
-                            )
-                        else:
-                            data["exploratory"] = True
-                    from .strategy import check_intent
-
-                    if needs_confirmation:
-                        confirm_pair(m, up, down, c, data)
-                    check_intent(intent, m, up, down, history, time.time(), c)
-                    oid = self.store.reserve(intent, evidence=data)
+                    oid = self.store.reserve(
+                        intent, evidence=data, review=lambda db, at: select(db, at)[0]
+                    )
                     data["order"] = oid
                     log.update(decision="RESERVA", order=oid)
                 with stage(data, 7, dict(order=oid)) as log:
@@ -346,7 +408,7 @@ class Engine:
                         data["reason"] = "Cancelada"
                     log.update(decision=data["reason"])
             elif mode != "RUN":
-                data["reason"] = mode + " · " + info["reason"]
+                data["reason"] = mode + " · " + data["reason"]
         except sqlite3.DatabaseError:
             raise
         except Exception as e:
@@ -358,6 +420,7 @@ class Engine:
                 market_state = "VETO" if data.get("online") else "INVALID_DATA"
             else:
                 market_state = "INTERNAL_ERROR"
+            data["signal"] = "ABSTER"
             if oid:
                 self.store.cancel(oid, reason(e))
             data["reason"] = reason(e)

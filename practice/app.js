@@ -8,12 +8,25 @@ const time=x=>new Date(x*1000).toLocaleTimeString('pt-BR')
 const val=x=>x==null?'—':Number(x).toFixed(3)
 const metric=(k,v)=>'<div class="card"><small>'+k+'</small><div class="value">'+v+'</div></div>'
 const actions='<div class="actions"><button class="primary" data-c="RUN">Iniciar</button><button data-c="PAUSE">Pausar</button><button data-c="STOP">Encerrar</button></div>'
-const keys={stake:'Stake fixa US$ 1',per_order:'Máximo por ordem',per_asset:'Máximo por ativo',total:'Exposição total',daily:'Perda diária UTC',drawdown:'Drawdown máximo',slots:'Posições simultâneas',price:'Preço máximo',spread:'Spread máximo',slip:'Slippage máximo',momentum:'Movimento mínimo',interval:'Intervalo em segundos'}
-let tab=0,data,init=false
+const keys={risk_fraction:'Fração máxima da banca (0,05 = 5%)',lab_fraction:'Fração máxima ML (laboratório)',kelly:'Fração de Kelly',edge:'Margem líquida mínima por cota',depth_fraction:'Fração máxima da profundidade',per_order:'Máximo por ordem',per_asset:'Máximo por ativo',total:'Exposição total',daily:'Perda diária UTC',drawdown:'Drawdown máximo',slots:'Posições simultâneas',price:'Preço máximo',spread:'Spread máximo',slip:'Slippage máximo',momentum:'Movimento mínimo V2',interval:'Intervalo em segundos'}
+let tab=0,data,init=false,comparison='',loading=false
+async function compare(){
+ if(loading)return
+ loading=true
+ try{
+  const r=await fetch('/research',{cache:'no-store'})
+  if(!r.ok)throw Error()
+  const report=(await r.json()).phase4
+  const labels={v2_signal:'Momentum V2',phase3_signal:'Estatística F3',adaptive:'ML F4',phase5:'Limite F5'}
+  comparison=report.comparison_since?'<p class="sub">Desde '+new Date(report.comparison_since*1000).toLocaleString('pt-BR')+' · consulta '+time(Date.now()/1000)+'</p>'+Object.entries(report.comparison).map(([arm,v])=>'<div class="line"><b>'+esc(labels[arm])+'</b> · PnL '+cash(v.realized_micro)+' · exposição atual '+cash(v.exposure_micro)+'<br>Encerradas '+v.closed+' · drawdown '+cash(v.max_drawdown_micro)+' · acerto direcional '+(v.directional_accuracy==null?'—':(v.directional_accuracy*100).toFixed(1)+'%')+'</div>').join(''):'<p>Aguardando primeira amostra F5.</p>'
+ }catch(e){comparison='<p>Pesquisa indisponível.</p>'}
+ loading=false
+ draw()
+}
 $('tabs').innerHTML=tabs.map((s,i)=>'<button data-i="'+i+'">'+s+'</button>').join('')
 $('tabs').onclick=e=>{if(e.target.dataset.i){tab=Number(e.target.dataset.i);draw();window.scrollTo(0,0)}}
 $('kill').onclick=()=>send('KILL')
-$('screen').onclick=e=>{const c=e.target.dataset.c;if(c)send(c)}
+$('screen').onclick=e=>{if(e.target.id==='compare')return compare();const c=e.target.dataset.c;if(c)send(c)}
 function setup(d){
  const c=d.config
  $('assets').innerHTML=d.assets.map(a=>'<label><input type="checkbox" id="a'+a+'" '+(c.assets.includes(a)?'checked':'')+'>'+a.toUpperCase()+'</label>').join('')
@@ -26,7 +39,7 @@ function setup(d){
 }
 $('form').onsubmit=e=>{
  e.preventDefault()
- const c={adaptive_exit:$('adaptive').checked,assets:data.assets.filter(a=>$('a'+a).checked),overrides:{}}
+ const c={stake:'1',adaptive_exit:$('adaptive').checked,assets:data.assets.filter(a=>$('a'+a).checked),overrides:{}}
  for(const k in keys)c[k]=['slots','interval'].includes(k)?Number($('f'+k).value):$('f'+k).value
  for(const a of data.assets)if($('f'+a).value)c.overrides[a]=$('f'+a).value
  send('SAVE',c)
@@ -34,6 +47,16 @@ $('form').onsubmit=e=>{
 const age=x=>x==null?'—':(data.now-x).toFixed(2)+' s'
 function quoteInfo(m){
  const out=[]
+ if(m.calibration){
+  const p=m.calibration
+  out.push('F5 · consenso UP '+val(p.prior)+' · treino '+esc(p.train)+' · validação '+esc(p.validation))
+  out.push('Brier modelo / mercado '+val(p.model_brier)+' / '+val(p.market_brier))
+  out.push('Subjacente '+esc(m.spot?.source||'indisponível')+' · preço '+val(m.spot?.spot)+' · movimento do contrato UP separado')
+  for(const [side,o] of Object.entries(m.offers||{})){
+   out.push(esc(side)+' · P '+val(o.probability)+' · EV conservador '+val(o.lower_ev)+' · '+esc(o.reason))
+   if(o.required)out.push('Cotas calculadas / necessárias '+val(o.requested/1e6)+' / '+val(o.required/1e6)+' · mínimo com custos '+cash(o.min_budget))
+  }
+ }
  if(m.gamma!=null){
   out.push('Gamma UP '+val(m.gamma)+' · centro CLOB '+val(m.mid)+' · diferença '+val(m.deviation)+' / 0,200')
   out.push('Idade dos metadados Gamma na leitura '+val(m.gamma_age)+' s')
@@ -47,7 +70,7 @@ function quoteInfo(m){
  }
  if(m.history!=null)out.push('Histórico anterior '+m.history+' de 3 necessários em 60 s')
  if(m.reset)out.push(esc(m.reset))
- if(m.cap!=null)out.push('Ask '+val(m.first_ask)+' · teto '+val(m.cap)+' · liquidez US$ '+val(m.eligible)+' / mín. '+val(m.liquidity_floor))
+ if(m.cap!=null)out.push('Ask '+val(m.first_ask)+' · teto '+val(m.cap)+' · liquidez US$ '+val(m.eligible)+' · reserva '+(m.budget?cash(m.budget):'—'))
  if(m.second_ask!=null)out.push('Releitura '+val(m.second_ask)+' · spread '+val(m.second_spread))
  if(m.period!=null)out.push('Período '+val(m.period)+' s · meta '+esc(m.interval)+' s')
  if(m.gamma_ms!=null)out.push('Gamma '+esc(m.gamma_ms)+' ms · livros em paralelo '+esc(m.pair_ms)+' ms')
@@ -91,7 +114,8 @@ function draw(){
  '<div class="grid">'+metric('Liquidadas',n)+metric('Acertos',n?(100*w/n).toFixed(1)+'%':'—')+metric('Drawdown máx.',cash(a.worst))+metric('PnL hoje UTC',cash(a.today))+'</div><p class="sub">'+(n<100?'Amostra pequena. ':'')+'Estatísticas descritivas de simulação. Sem evidência de rentabilidade.</p>'+
  s.map(r=>'<div class="line">'+r.asset.toUpperCase()+' · '+r.filled+' com execução · '+r.wins+'/'+r.n+' acertos<br>PnL '+cash(r.pnl)+' · Taxas '+cash(r.fees)+'</div>').join('')
  }
- if(tab===4)h='<h2>Preferências da prática</h2>'+status
+ if(tab===3)h+='<h2>Laboratório</h2><p class="sub">Carteiras independentes. Somente simulação. Sem promoção automática ou conclusão de rentabilidade.</p><button id="compare">Comparar estratégias</button>'+comparison
+ if(tab===4)h='<h2>Preferências da prática</h2>'+status+'<p class="sub">F5 · dimensionamento adaptativo. Limites monetários incluem taxas. V2 e ML são controles de pesquisa. Preços e frações usam escala de 0 a 1.</p>'+(Number(c.per_order)<=1?'<p>Teto antigo de US$ 1. Pode impedir qualquer entrada após taxas. Revise os limites por ordem e ativo.</p>':'')
  if(tab===5)h='<h2>Eventos e decisões</h2>'+[...d.events,...d.decisions].sort((a,b)=>b.at-a.at).map(r=>'<div class="line"><small>'+time(r.at)+'</small> <b>'+esc(r.kind||r.asset)+'</b> '+esc(r.detail||JSON.parse(r.data).reason)+(r.data?'<p class="sub">'+quoteInfo(JSON.parse(r.data))+'</p>':'')+'</div>').join('')
  $('screen').innerHTML=h
 }

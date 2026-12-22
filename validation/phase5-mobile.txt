@@ -1,0 +1,2 @@
+Browser closed, new decisions 2
+OK 360px tabs, controls, emergency reload

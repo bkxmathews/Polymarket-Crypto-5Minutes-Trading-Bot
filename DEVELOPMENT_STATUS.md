@@ -1,10 +1,12 @@
 # Estado de desenvolvimento • V2
 
-**[Fase 4.1 · Resiliência do HTTPS](PHASE41.md)** · [Atualização Termux](ANDROID_INSTALL.md) · [Testes na Cloud](TEST_REPORT.md). Validação física da recuperação pendente.
+**[Fase 5 · Estratégia adaptativa simulada](PHASE5.md)** · [Atualização no Termux](ANDROID_INSTALL.md) · [Resultados](TEST_REPORT.md). Sem entradas exploratórias na carteira principal. Perfis anteriores mantêm seus limites. Confira Configurações e Desempenho → Comparar estratégias. Validação física da F5 pendente.
 
-**[Fase 4 · Pesquisa de previsão e capital](PHASE4.md)** · A carteira principal permanece fixa em US$ 1. O dimensionamento adaptativo opera apenas em carteiras de pesquisa isoladas. [Atualizar pelo Termux](ANDROID_INSTALL.md#fase-4) · [Evidências](TEST_REPORT.md). Pendente de coleta prospectiva suficiente para treino e validação, teste de WebSocket público e confirmação em Android 3.14.11. Sem promoção automática.
+**[Fase 4.1 · Resiliência do HTTPS](PHASE41.md)** · [Atualização Termux](ANDROID_INSTALL.md) · [Testes na Cloud](TEST_REPORT.md). O proprietário confirmou a Fase 4.1.1 no aparelho.
 
-**[Fase 3.1 · Servidor Android](PHASE31.md)** · [Instalação e atualização com backup](ANDROID_INSTALL.md) · [Pesquisa quantitativa](PHASE3.md). HTTPS obrigatório, acesso privado por navegador e prática exclusiva com US$ 1.
+**[Fase 4 · Pesquisa de previsão e capital](PHASE4.md)** · Referência histórica do laboratório anterior à F5. [Atualizar pelo Termux](ANDROID_INSTALL.md#fase-4) · [Evidências](TEST_REPORT.md). Pendente de coleta prospectiva suficiente para treino e validação, teste de WebSocket público e confirmação em Android 3.14.11. Sem promoção automática.
+
+**[Fase 3.1 · Servidor Android](PHASE31.md)** · [Instalação e atualização com backup](ANDROID_INSTALL.md) · [Pesquisa quantitativa](PHASE3.md). HTTPS obrigatório, acesso privado por navegador e prática exclusiva.
 
 **Prática integrada, validação local inicial concluída. Produção indisponível.** Base audit-complete em 03fea3a7a656b78abbae23590d7aee9f2b90dab3. Branch bot-v2-development. Sem merge. A auditoria pertence ao commit anterior. Implementação e testes estão registrados em [IMPLEMENTATION_REPORT.md](IMPLEMENTATION_REPORT.md) e [TEST_REPORT.md](TEST_REPORT.md).
 

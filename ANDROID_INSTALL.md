@@ -1,6 +1,14 @@
-# Android • servidor de prática 4.1.1
+# Android • servidor de prática 5
 
 O aparelho 1 executa Termux, Python e o banco privado. O aparelho 2 só precisa do navegador após instalar uma vez o certificado público. A senha é exclusiva do painel. Nunca use senha financeira, frase de recuperação ou chave de carteira.
+
+## Fase 5
+
+Partindo de 1221583, pare com `cd ~/poly-practice && bash server.sh stop`. Use o [procedimento de atualização e backup SQLite](#atualização-termux-com-backup). Não execute setup nem repair-tls com o certificado válido. Se os testes passarem, execute `bash server.sh start && sleep 7 && bash server.sh status` e atualize a página no segundo aparelho. O servidor inicia com a prática parada ou pausada conforme recuperação. KILL é preservado.
+
+O saldo anterior permanece na carteira principal. O histórico de oito perdas informado pelo usuário não foi copiado para a Cloud. No servidor, `python -I -S tools/audit_positions.py --official` confere os registros com dados públicos sem modificar o banco. Para consultar sem rede, retire --official.
+
+Confira os tetos gravados em Configurações antes de iniciar. Um perfil com US$ 1 por ordem inclusive taxas pode continuar sem entradas. Consulte [regras, fórmulas e limites F5](PHASE5.md). Para observar dados e treinar sem comprar, use Pausar. O botão Comparar estratégias em Desempenho consulta as carteiras de pesquisa na sessão autenticada.
 
 ## Correção 4.1.1 para Termux sem os.link
 
@@ -12,13 +20,13 @@ test "$(git branch --show-current)" = bot-v2-development &&
 git pull --ff-only origin bot-v2-development &&
 git rev-parse HEAD &&
 bash install.sh &&
-python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key &&
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes &&
 bash server.sh start &&
 sleep 7 &&
 bash server.sh status
 ```
 
-A verificação do instalador usa uma chave descartável. A instalação não precisa trocar a CA ou reconfigurar a senha. A suíte tem 82 testes. Um teste de criação de link simbólico pode aparecer como ignorado se o Python não expuser os.symlink. Esse recurso só monta a condição de teste. Nenhum teste exige os.link.
+A verificação do instalador usa uma chave descartável. A instalação não precisa trocar a CA ou reconfigurar a senha. A suíte tem 97 testes. Um teste de criação de link simbólico pode aparecer como ignorado se o Python não expuser os.symlink. Esse recurso só monta a condição de teste. Nenhum teste exige os.link.
 
 Confira HTTPS confirmado e o modo. O segundo aparelho continua no mesmo endereço HTTPS. Se ocorrer um erro, mantenha os arquivos de chave e trava, consulte `tail -n 40 ~/.poly-practice/service.log` e não compartilhe segredos. O arquivo health.key.lock permanecer no disco é normal. Apenas a trava do sistema operacional indica ocupação. [Diagnóstico e evidências](TEST_REPORT.md).
 
@@ -45,11 +53,11 @@ Para atualizar a partir de 1c510c3, confira o relógio automático e o IP do ser
 ```sh
 cd ~/poly-practice &&
 bash install.sh &&
-python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key &&
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes &&
 bash server.sh repair-tls
 ```
 
-A suíte agora contém 82 testes. Os certificados dos testes são temporários. A falha anterior dos testes, por si só, não indica que o certificado instalado precise ser trocado.
+A suíte agora contém 97 testes. Os certificados dos testes são temporários. A falha anterior dos testes, por si só, não indica que o certificado instalado precise ser trocado.
 
 - **TLS estrito válido** significa que o perfil existente foi preservado. Não reinstale a CA.
 - **Nova CA** significa que a cadeia anterior era incompatível ou incompleta. Execute `bash server.sh export-ca` e [transfira e instale apenas o novo certificado público](#configurar-o-acesso-uma-vez). Confira a impressão digital e remova a CA antiga dos aparelhos que a instalaram. O nome do novo arquivo é diferente. O IP, a senha, as sessões válidas e o histórico são preservados. Não ignore avisos TLS.
@@ -90,7 +98,7 @@ PY
   git pull --ff-only origin bot-v2-development
   pkg install -y openssl-tool
   bash install.sh
-  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key
+  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes
 )
 ```
 
@@ -175,7 +183,7 @@ bash server.sh start
 bash server.sh status
 ```
 
-Consulte /research na mesma sessão do navegador. Os novos dados estão em phase4. Pausar permite coletar sem criar novas compras. Iniciar permite as compras fictícias V2 e as comparações separadas do laboratório. Nenhuma carteira usa dinheiro real.
+Consulte /research na mesma sessão do navegador. Os novos dados estão em phase4. Pausar permite coletar sem criar novas compras. Iniciar permite as compras fictícias F5 e as comparações separadas do laboratório. Nenhuma carteira usa dinheiro real.
 
 ### Medição opcional do aparelho
 

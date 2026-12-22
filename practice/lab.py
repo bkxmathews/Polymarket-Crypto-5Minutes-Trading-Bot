@@ -3,7 +3,7 @@
 import threading
 import time
 
-from . import paper, capital, learning, charts, stream, underlying
+from . import adaptive, paper, capital, learning, charts, stream, underlying
 from .market import book, require
 from .risk import control
 from .strategy import audit
@@ -155,9 +155,63 @@ class Lab:
                     data["position"] = paper.monitor(
                         db, m, books, p, feat, c, epoch, clock
                     )
+                    if c["adaptive_exit"] and "validated" in baseline:
+                        data["exit5"] = paper.monitor(
+                            db,
+                            m,
+                            books,
+                            dict(
+                                baseline,
+                                ready=baseline["validated"]
+                                and baseline.get("beats_market"),
+                            ),
+                            feat,
+                            c,
+                            epoch,
+                            clock,
+                            "phase5",
+                        )
             if not recorded:
                 return
             paper.probes(db, m, h, books, c, clock)
+            if "validated" in baseline:
+                spot = chart["underlying"]
+                candidate, info = adaptive.choose(
+                    db,
+                    m,
+                    up,
+                    down,
+                    baseline,
+                    feat,
+                    c,
+                    epoch,
+                    clock,
+                    capital.balance(db, "phase5", clock),
+                    latency,
+                    spot,
+                )
+                data["phase5"] = info
+                answer = info["reason"] if not candidate else "Pausa ou sem confirmação"
+                if candidate and mode == "RUN" and confirmed:
+                    answer = paper.propose(
+                        db,
+                        m,
+                        books,
+                        c,
+                        epoch,
+                        clock,
+                        "phase5",
+                        candidate.side,
+                        candidate.budget,
+                        dict(
+                            prediction=baseline,
+                            features=feat,
+                            latency=latency,
+                            spot=spot,
+                            horizon=h,
+                        ),
+                    )
+                data["decisions"]["phase5"] = answer
             account = capital.balance(db, "adaptive", clock)
             account["correlations"] = capital.correlations(
                 db, a, account["assets"], now

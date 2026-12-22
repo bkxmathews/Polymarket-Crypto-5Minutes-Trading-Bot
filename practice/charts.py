@@ -61,6 +61,8 @@ def analyze(points, now, feat, tape):
     trades = tape.get("trades", [])
     qty = sum(q for _, q, _ in trades)
     return dict(
+        chart_source="CLOB UP",
+        underlying=underlying(tape, now),
         charts=charts,
         regime=regime,
         trade_count=len(trades),
@@ -72,4 +74,22 @@ def analyze(points, now, feat, tape):
         reference=tape.get("reference"),
         source=tape.get("source", "HTTP"),
         latency_ms=tape.get("latency_ms"),
+    )
+
+
+def underlying(tape, now):
+    """Only RTDS Chainlink ticks received by the decision cutoff."""
+    points = tape.get("spot_points", [])
+    frames = {str(dt): indicators(bars(points, dt, now)) for dt in (10, 30)}
+    fast = frames["10"]
+    trend = None
+    if fast["ema"] is not None and fast["atr"] is not None:
+        diff = fast["last"][-1] - fast["ema"]
+        trend = 1 if diff > fast["atr"] else -1 if diff < -fast["atr"] else 0
+    return dict(
+        source="Chainlink RTDS" if points else None,
+        charts=frames,
+        trend=trend,
+        spot=tape.get("spot"),
+        distance=tape.get("distance"),
     )

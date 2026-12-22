@@ -1,0 +1,44 @@
+[
+  {
+    "slug": "btc-updown-5m-1797905700",
+    "observed": 1797906444.3995044,
+    "closed": true,
+    "winner": "UP"
+  },
+  {
+    "slug": "eth-updown-5m-1797905700",
+    "observed": 1797906444.3805387,
+    "closed": true,
+    "winner": "UP"
+  },
+  {
+    "slug": "sol-updown-5m-1797905700",
+    "observed": 1797906444.3834662,
+    "closed": true,
+    "winner": "UP"
+  },
+  {
+    "slug": "xrp-updown-5m-1797905700",
+    "observed": 1797906445.2090197,
+    "closed": true,
+    "winner": "UP"
+  },
+  {
+    "slug": "doge-updown-5m-1797905700",
+    "observed": 1797906445.2469919,
+    "closed": true,
+    "winner": "UP"
+  },
+  {
+    "slug": "hype-updown-5m-1797905700",
+    "observed": 1797906445.2435942,
+    "closed": true,
+    "winner": "UP"
+  },
+  {
+    "slug": "bnb-updown-5m-1797905700",
+    "observed": 1797906445.631722,
+    "closed": true,
+    "winner": "UP"
+  }
+]

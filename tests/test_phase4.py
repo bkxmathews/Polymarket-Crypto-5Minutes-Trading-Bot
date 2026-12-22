@@ -130,7 +130,8 @@ class Capital(unittest.TestCase):
         self.assertLessEqual(
             self.propose(a=self.a | dict(loss=4 * UNIT))["amount"], UNIT
         )
-        self.assertEqual(self.propose(c=config({}))["amount"], UNIT)
+        self.assertEqual(self.propose(c=config({"per_order": "1"}))["amount"], UNIT)
+        self.assertGreater(self.propose(c=config({}))["amount"], UNIT)
         for values in (
             dict(a=self.a | dict(cash=UNIT)),
             dict(lower=D(".2")),

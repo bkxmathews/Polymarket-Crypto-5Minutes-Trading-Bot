@@ -3,14 +3,14 @@
 import json
 from dataclasses import asdict
 from decimal import Decimal as D
-from . import capital
+from . import capital, adaptive
 from .ledger import UNIT, levels
 from .exits import walk
 from .market import require, number
 from .strategy import audit
 from .risk import control
 
-ARMS = ("v2_signal", "phase3_signal", "adaptive")
+ARMS = ("v2_signal", "phase3_signal", "adaptive", "phase5")
 MAX_DELAY = 12
 
 
@@ -81,6 +81,8 @@ def propose(db, m, books, c, epoch, now, strategy, side, amount, evidence):
     audit(m, books["UP"], books["DOWN"], now, c)
     b = books[side]
     cap, depth = capital.quote(b, c)
+    if strategy == "v2_signal":
+        cap = min(cap, D(".65") // b.tick * b.tick)
     if db.execute(
         "select 1 from lab_orders where strategy=? and (cid=? or (asset=? and start=?))",
         (strategy, m.cid, m.asset, m.start),
@@ -90,7 +92,25 @@ def propose(db, m, books, c, epoch, now, strategy, side, amount, evidence):
     bounds = capital.limits(a, c, m.asset)
     if type(amount) is not int or amount < UNIT or amount > min(bounds.values()):
         return "Veto de risco"
-    if strategy == "adaptive":
+    if strategy == "phase5":
+        planned, details = adaptive.choose(
+            db,
+            m,
+            books["UP"],
+            books["DOWN"],
+            evidence["prediction"],
+            evidence["features"],
+            c,
+            epoch,
+            now,
+            a,
+            evidence["latency"],
+            evidence["spot"],
+        )
+        if not planned or planned.side != side or planned.budget != amount:
+            return "Veto da auditoria F5"
+        evidence = dict(evidence, requested=planned.requested, review=details)
+    elif strategy == "adaptive":
         p = evidence["prediction"]
         lower = p["low"] if side == "UP" else 1 - p["high"]
         if not (
@@ -99,15 +119,22 @@ def propose(db, m, books, c, epoch, now, strategy, side, amount, evidence):
             and p["validation"] == 60
             and p["down"] + p["up"] == 1
             and 0 <= p["low"] <= p["up"] <= p["high"] <= 1
-            and lower - cap - m.fee * cap * (1 - cap) > D(".01")
-            and amount <= min(int(a["cash"] * D(".025")), int(depth * UNIT / 4))
+            and lower - cap - m.fee * cap * (1 - cap) > number(c["edge"])
+            and amount
+            <= min(
+                int(a["cash"] * number(c["lab_fraction"])),
+                int(depth * UNIT * number(c["depth_fraction"])),
+            )
             and evidence["size"]["fill_lower"] >= D(".5")
             and amount == evidence["size"]["amount"]
         ):
             return "Veto da auditoria"
     elif amount != UNIT:
         return "Controle requer US$ 1"
-    receipt = levels(dict(market=dump(asdict(m)), cap=cap, budget=amount), b)
+    if strategy == "phase5":
+        receipt = adaptive.fill_limit(b, cap, m.fee, amount, evidence["requested"])
+    else:
+        receipt = levels(dict(market=dump(asdict(m)), cap=cap, budget=amount), b)
     qty = sum(q for _, q, _, _ in receipt[1])
     if not b.minimum or qty < b.minimum * UNIT or depth * UNIT * 4 < amount:
         return "Mínimo ou liquidez insuficiente"
@@ -173,7 +200,12 @@ def advance(db, m, books, c, epoch, now):
             and epoch == (sale["epoch"] if sale else r["epoch"])
         )
         if not sale:
-            if valid:
+            if valid and r["strategy"] == "phase5":
+                requested = json.loads(r["reason"])["evidence"]["requested"]
+                state, fills = adaptive.fill_limit(
+                    b, D(r["cap"]), m.fee, r["budget"], requested
+                )
+            elif valid:
                 state, fills = levels(
                     dict(market=dump(asdict(m)), cap=r["cap"], budget=r["budget"]), b
                 )
@@ -195,7 +227,13 @@ def advance(db, m, books, c, epoch, now):
                 (state, qty, spent, fees, now, dump(detail), *key),
             )
         else:
-            result = walk(b, r["qty"], D(sale["floor"]), m.fee)
+            result = walk(
+                b,
+                r["qty"],
+                D(sale["floor"]),
+                m.fee,
+                lot=UNIT // 100 if r["strategy"] == "phase5" else 1,
+            )
             if (
                 not valid
                 or result["net"] <= (D(sale["upper"]) + D(".01")) * result["sold"]
@@ -229,13 +267,13 @@ def advance(db, m, books, c, epoch, now):
             )
 
 
-def monitor(db, m, books, p, f, c, epoch, now):
+def monitor(db, m, books, p, f, c, epoch, now, strategy="adaptive"):
     permitted(db, c, epoch)
     audit(m, books["UP"], books["DOWN"], now, c)
     r = db.execute(
-        """select * from lab_orders where cid=? and strategy='adaptive' and qty>0
+        """select * from lab_orders where cid=? and strategy=? and qty>0
         and sold=0 and exit_plan is null and sale_receipt is null""",
-        (m.cid,),
+        (m.cid, strategy),
     ).fetchone()
     if not r:
         return "Sem posição elegível"
@@ -246,8 +284,10 @@ def monitor(db, m, books, p, f, c, epoch, now):
     b = books[side]
     upper = p["high"] if sign == 1 else 1 - p["low"]
     prior = D(json.loads(r["reason"])["evidence"]["prediction"][side.lower()])
-    floor = max(b.tick, b.bids[0][0] - number(c["slip"]))
-    offer = walk(b, r["qty"], floor, m.fee)
+    floor = max(b.tick, b.bids[0][0] - (number(c["slip"]) // b.tick) * b.tick)
+    offer = walk(
+        b, r["qty"], floor, m.fee, lot=UNIT // 100 if strategy == "phase5" else 1
+    )
     if not (
         b.minimum
         and r["qty"] >= b.minimum * UNIT
@@ -271,7 +311,7 @@ def monitor(db, m, books, p, f, c, epoch, now):
         reason="Reversão e deterioração com prêmio líquido",
     )
     db.execute(
-        "update lab_orders set exit_plan=? where cid=? and strategy='adaptive'",
-        (dump(plan), m.cid),
+        "update lab_orders set exit_plan=? where cid=? and strategy=?",
+        (dump(plan), m.cid, strategy),
     )
     return "Venda proposta"

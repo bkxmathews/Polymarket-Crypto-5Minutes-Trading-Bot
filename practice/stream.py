@@ -19,6 +19,7 @@ class Tape:
         self.lock = threading.Lock()
         self.trades = deque(maxlen=2048)
         self.spot = None
+        self.points = deque(maxlen=2048)
         self.reference = None
         self.last = {}
         self.wake = threading.Event()
@@ -55,6 +56,8 @@ class Tape:
             require(stamp >= self.last.get(key, (0, 0))[0], "Evento regrediu")
             if spot:
                 self.spot = number(d["value"], D(".00000001"))
+                if not self.points or self.points[-1][0] < stamp:
+                    self.points.append((stamp, self.spot, now))
             elif kind == "last_trade_price" and d["asset_id"] == self.m.up:
                 trade = (
                     stamp,
@@ -87,6 +90,9 @@ class Tape:
                 ]
             if "spot" in active:
                 out["spot"] = self.spot
+                out["spot_points"] = [
+                    (t, v) for t, v, received in self.points if t <= received <= now
+                ]
                 if reference is None and self.reference and self.reference[1] <= now:
                     reference = self.reference[0]
                 if reference is not None:

@@ -45,6 +45,7 @@ class Intent:
     cap: D
     created: float
     epoch: int
+    requested: int | None = None
 
 
 def decode(row):
@@ -122,7 +123,12 @@ class Ledger:
         with closing(self.connect()) as db:
             db.execute("pragma journal_mode=WAL")
             db.executescript(SCHEMA + migration.SCHEMA)
-            db.execute("insert or ignore into control values(1,'STOP','{}',0)")
+            from .risk import DEFAULT
+
+            db.execute(
+                "insert or ignore into control values(1,'STOP',?,0)",
+                (json.dumps(DEFAULT),),
+            )
 
     def connect(self):
         db = sqlite3.connect(self.path, isolation_level=None, timeout=5)
@@ -141,12 +147,23 @@ class Ledger:
             yield db
             db.commit()
 
-    def reserve(self, intent, now=None, evidence=None):
+    def reserve(self, intent, now=None, evidence=None, *, review=None):
         from .risk import validate
 
         with self.tx() as db:
             m = intent.market
-            validate(db, intent, time.time() if now is None else now)
+            clock = time.time() if now is None else now
+            validate(db, intent, clock)
+            if intent.requested is not None:
+                from .adaptive import VERSION
+
+                require(
+                    evidence
+                    and evidence.get("policy") == VERSION
+                    and review
+                    and review(db, clock) == intent,
+                    "Reavaliação da reserva falhou",
+                )
             oid = uuid.uuid4().hex
             db.execute(
                 "insert into orders values(?,?,?,?,?,?,?,?,?,?,'RESERVED')",
@@ -167,9 +184,11 @@ class Ledger:
                 diagnostic(
                     db,
                     oid,
+                    requested=intent.requested,
                     **{
                         k: evidence.get(k)
                         for k in (
+                            "policy",
                             "first_ask",
                             "entry_probability",
                             "entry_model",
@@ -241,7 +260,26 @@ class Ledger:
                 return "EXPIRED"
             book.verify(m, order["side"], now)
             require(book.stamp >= order["created"] - 2, "Snapshot anterior")
-            receipt = levels(order, book)
+            diag = db.execute(
+                "select data from diagnostics where id=?", (oid,)
+            ).fetchone()
+            prior = json.loads(diag[0]) if diag else {}
+            if prior.get("requested") is not None:
+                from .adaptive import fill_limit
+
+                require(
+                    order["created"] + 0.25 <= book.stamp <= now
+                    and book.stamp > prior["stamp"]
+                    and book.minimum == D(prior["minimum"])
+                    and book.tick == D(prior["tick"])
+                    and book.spread <= D(prior["spread_limit"]),
+                    "Livro de execução incompatível",
+                )
+                receipt = fill_limit(
+                    book, cap, m.fee, order["budget"], prior["requested"]
+                )
+            else:
+                receipt = levels(order, book)
             if receipt[0] == "REJECTED":
                 why = (
                     f"Ask {ask} > limite {cap} · sem vendas elegíveis"

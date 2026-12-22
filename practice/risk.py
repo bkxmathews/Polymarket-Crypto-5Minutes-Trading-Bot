@@ -6,15 +6,20 @@ from .market import ASSETS, number, require
 DEFAULT = dict(
     assets=["btc"],
     stake="1",
-    per_order="1",
-    per_asset="2",
+    per_order="4",
+    per_asset="4",
+    risk_fraction="0.05",
+    lab_fraction="0.025",
+    kelly="0.25",
+    edge="0.01",
+    depth_fraction="0.25",
     total="5",
     daily="5",
     drawdown="10",
     slots=4,
     spread="0.04",
     slip="0.02",
-    price="0.65",
+    price="0.99",
     momentum="0.02",
     interval=5,
     overrides={},
@@ -31,12 +36,26 @@ def money(raw):
 
 def config(raw, *, stored=False):
     require(
-        type(raw) == dict and raw.keys() <= DEFAULT.keys(), "Configuração desconhecida"
+        type(raw) is dict and raw.keys() <= DEFAULT.keys(), "Configuração desconhecida"
     )
-    c = {**DEFAULT, **raw}
+    # Old sparse profiles inherit historical ceilings. Saving settings is explicit.
+    legacy = dict(per_order="1", per_asset="2", price="0.65") if stored else {}
+    c = {**DEFAULT, **legacy, **raw}
+    if "per_asset" not in raw and money(c["total"]) < money(c["per_asset"]):
+        c["per_asset"] = c["total"]
+    if "per_order" not in raw and money(c["per_asset"]) < money(c["per_order"]):
+        c["per_order"] = c["per_asset"]
+    for name, hi in (
+        ("risk_fraction", ".1"),
+        ("lab_fraction", ".1"),
+        ("kelly", ".5"),
+        ("edge", ".2"),
+        ("depth_fraction", ".5"),
+    ):
+        number(c[name], D(".001"), D(hi))
     a = c["assets"]
     require(
-        type(a) == list and a and len(set(a)) == len(a) and set(a) <= set(ASSETS),
+        type(a) is list and a and len(set(a)) == len(a) and set(a) <= set(ASSETS),
         "Ativos inválidos",
     )
     for k in ["stake", "per_order", "per_asset", "total", "daily", "drawdown"]:
@@ -50,7 +69,7 @@ def config(raw, *, stored=False):
     )
     for k, lo, hi in [("slots", 1, 20), ("interval", 4, 60)]:
         require(
-            type(c[k]) == int and lo <= c[k] <= hi, "Intervalo ou posições inválidas"
+            type(c[k]) is int and lo <= c[k] <= hi, "Intervalo ou posições inválidas"
         )
     for k, hi in [
         ("spread", ".2"),
@@ -60,14 +79,14 @@ def config(raw, *, stored=False):
     ]:
         number(c[k], 0, D(hi))
     require(
-        type(c["overrides"]) == dict and set(c["overrides"]) <= set(ASSETS),
+        type(c["overrides"]) is dict and set(c["overrides"]) <= set(ASSETS),
         "Ajuste por ativo inválido",
     )
     for val in c["overrides"].values():
         number(val, D(".001"), D(".5"))
     require(type(c["adaptive_exit"]) is bool, "Opção de saída inválida")
     if not stored:
-        require(money(c["stake"]) == UNIT, "Stake fixa de US$ 1")
+        require(money(c["stake"]) == UNIT, "Controle V2 exige US$ 1")
     return c
 
 
@@ -95,7 +114,7 @@ def command(store, action, settings=None, *, origin="Processo local"):
             if action == "RUN":
                 require(
                     money(c["stake"]) == UNIT,
-                    "Salve a stake fixa de US$ 1 antes de iniciar",
+                    "Salve os parâmetros para atualizar o controle V2",
                 )
             mode = action
         from .paper import interrupt
@@ -166,13 +185,19 @@ def validate(db, i, now):
     number(m.fee, 0, 1)
     x = i.budget
     require(
-        type(x) == int
-        and x == UNIT
-        and x == money(c["stake"])
+        type(x) is int
+        and (
+            (i.requested is None and x == UNIT == money(c["stake"]))
+            or (type(i.requested) is int and i.requested > 0 and x >= UNIT)
+        )
         and x <= money(c["per_order"]),
         "Stake inválida",
     )
     a = account(db, now)
+    if i.requested is not None:
+        require(
+            x <= int(a["cash"] * number(c["risk_fraction"])), "Fração da banca excedida"
+        )
     risk = x + a["exposure"]
 
     def limit(name, amount, maximum):
