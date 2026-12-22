@@ -122,13 +122,23 @@ class Monitor:
             except OSError:
                 self.record(k, dict(status="IO", source=True))
 
-    def finish(self):
+    def drain(self):
         if self.process:
-            st.collect(self.process, 0.2)
+            result = st.collect(self.process, 0.2)
             self.process = None
-        if not self.tripped.is_set():
-            r = st.check(self.root, "full", self.cfg)
-            self.record("full", r)
-            health.log(self.root, "STORAGE_EXIT", r["status"])
-            if r["status"] != "OK":
-                raise RuntimeError("C2 · saída sem confirmação")
+            if result["status"] == "TIMEOUT":
+                health.log(self.root, "STORAGE_CANCEL", self.kind)
+            else:
+                self.record(self.kind, result)
+
+    def finish(self, trace):
+        self.guard()
+        self.kind = "full"
+        self.process = st.launch(self.root, self.kind, self.cfg)
+        trace.emit("launched")
+        r = st.collect(self.process, self.cfg["timeout"])
+        self.process = None
+        self.record("full", r)
+        health.log(self.root, "STORAGE_EXIT", r["status"])
+        if r["status"] != "OK":
+            raise RuntimeError("C2 · saída sem confirmação")

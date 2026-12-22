@@ -1,5 +1,6 @@
 """Event consumer for shadow research. Isolated from the practice execution path."""
 
+from contextlib import contextmanager
 from decimal import Decimal as D
 import threading
 import time
@@ -23,6 +24,33 @@ class Lab:
         self.hub.router = self.router
         self.fitted = {}
         self.tape_lock = threading.RLock()
+        self.refresh_idle = threading.Condition()
+        self.refresh_closing = False
+        self.refresh_active = 0
+
+    @contextmanager
+    def refresh_tx(self, write=True):
+        # A daemon can still return from HTTP after its tape was discarded.
+        # Only account for DB work. Never hold this gate over network I/O.
+        with self.refresh_idle:
+            if self.refresh_closing:
+                raise RuntimeError("Refresh encerrado")
+            self.refresh_active += 1
+        try:
+            with self.store.tx(write) as db:
+                yield db
+        finally:
+            with self.refresh_idle:
+                self.refresh_active -= 1
+                self.refresh_idle.notify_all()
+
+    def stop_refresh(self):
+        with self.refresh_idle:
+            self.refresh_closing = True
+            if not self.refresh_idle.wait_for(
+                lambda: self.refresh_active == 0, timeout=5
+            ):
+                raise TimeoutError("Refresh ativo")
 
     def cancel_streams(self, assets=()):
         for asset in list(self.tapes):
@@ -63,7 +91,7 @@ class Lab:
             if self.pulse:
                 self.pulse.beat("refresh:" + m.asset, "PROCESSING")
             try:
-                with self.store.tx(False) as db:
+                with self.refresh_tx(False) as db:
                     mode, c, epoch = control(db)
                     needed = db.execute(
                         """select 1 from lab_orders where cid=? and (state='PENDING'
@@ -76,7 +104,7 @@ class Lab:
                     ).fetchone()
                 if (needed and mode == "RUN") or (probe and mode in ("RUN", "PAUSE")):
                     books = {s: book(m, s) for s in ("UP", "DOWN")}
-                    with self.store.tx() as db:
+                    with self.refresh_tx() as db:
                         if not tape.closed.is_set() and control(db) == (mode, c, epoch):
                             paper.advance(db, m, books, c, epoch, time.time())
                 if self.pulse:

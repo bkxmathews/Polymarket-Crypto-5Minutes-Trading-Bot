@@ -1,6 +1,7 @@
 """C2: real TLS, no external network or actual profile."""
 
 import os
+import signal
 from pathlib import Path
 import tempfile
 import time
@@ -158,7 +159,10 @@ class LiveIPC(unittest.TestCase):
         self.assertEqual(self.b.stats["reaped"], 1)
 
     @unittest.skipUnless(
-        hasattr(os, "kill") and sys.platform == "linux", "Linux controlled child"
+        hasattr(os, "kill")
+        and hasattr(signal, "SIGSTOP")
+        and hasattr(signal, "SIGKILL"),
+        "Requires SIGSTOP and SIGKILL",
     )
     def test_unresponsive_transport_reaped(self):
         import signal

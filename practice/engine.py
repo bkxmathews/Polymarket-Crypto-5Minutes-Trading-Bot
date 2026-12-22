@@ -610,13 +610,20 @@ class Engine:
             self.books = ThreadPoolExecutor(6, thread_name_prefix="book")
             self._loop(wake, done)
         finally:
-            for pool in (self.workers, self.books):
+            for name, pool in (("cycles", self.workers), ("books", self.books)):
+                self.shutdown_step = name
                 if pool:
                     pool.shutdown(wait=True, cancel_futures=True)
+            self.shutdown_step = "hub"
             self.lab.hub.configure(())
+            self.shutdown_step = "router"
             self.lab.cancel_streams()
             if hasattr(self.lab.connect, "stop"):
+                self.shutdown_step = "broker"
                 self.lab.connect.stop()
+            self.shutdown_step = "refresh"
+            self.lab.stop_refresh()
+            self.shutdown_step = "done"
 
     def _loop(self, wake, done):
         while not done.is_set():

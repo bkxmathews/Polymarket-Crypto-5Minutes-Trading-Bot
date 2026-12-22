@@ -2,7 +2,8 @@
 
 import json
 import socket
-from . import health, diagnostics, maintenance
+from . import health, diagnostics, maintenance, shutdown
+from contextlib import nullcontext
 import secrets
 import signal
 from http.cookies import SimpleCookie, CookieError
@@ -487,6 +488,7 @@ def start_server(root, port=8501):
     server.wake = threading.Event()
     server.done = threading.Event()
     engine = Engine(server.store)
+    server.engine = engine
     server.hub = engine.lab.hub
     profile = root / "stream" / "profile"
     if profile.exists():
@@ -545,19 +547,24 @@ class Runtime:
             self.server.root, "LISTENER_START", f"generation={self.server.generation}"
         )
 
-    def retire(self):
+    def retire(self, trace=None):
+        stage = trace.stage if trace else lambda _: nullcontext()
         s = self.server
-        s.retired.set()
-        s.expire()
-        self.listener.join(1)
-        if self.listener.is_alive():
-            raise TimeoutError("Listener ainda ativo")
-        s.server_close()
-        deadline = time.monotonic() + 1
-        while s.expire() and time.monotonic() < deadline:
-            time.sleep(0.025)
-        if self.listener.is_alive() or s.expire():
-            raise TimeoutError("Interface não encerrou")
+        with stage("cancel_https"):
+            s.retired.set()
+            s.expire()
+        with stage("listener_join"):
+            self.listener.join(1)
+            if self.listener.is_alive():
+                raise TimeoutError("Listener ainda ativo")
+        with stage("listener_close"):
+            s.server_close()
+        with stage("handlers"):
+            deadline = time.monotonic() + 1
+            while s.expire() and time.monotonic() < deadline:
+                time.sleep(0.025)
+            if self.listener.is_alive() or s.expire():
+                raise TimeoutError("Interface não encerrou")
 
     def tick(self):
         old = self.server
@@ -621,6 +628,7 @@ class Runtime:
             "wake",
             "done",
             "worker",
+            "engine",
         ):
             setattr(new, attr, getattr(old, attr))
         new.generation = old.generation + 1
@@ -629,26 +637,40 @@ class Runtime:
         self.delay = 1
         health.log(old.root, "LISTENER_RECOVERED", f"generation={new.generation}")
 
-    def close(self, reason, timeout=5):
+    def close(self, reason, timeout=5, trace=None):
         s = self.server
+        trace = trace or shutdown.Trace(self)
+        monitor = s.store.monitor
         s.done.set()
         s.wake.set()
-        try:
-            self.retire()
-        finally:
+        self.retire(trace)
+        with trace.stage("engine_join"):
             s.worker.join(timeout)
-        if s.worker.is_alive():
-            raise TimeoutError("Motor não encerrou")
-        try:
-            if not s.store.monitor.tripped.is_set():
+            if (
+                s.worker.is_alive()
+                or getattr(s.engine, "shutdown_step", "done") != "done"
+            ):
+                raise TimeoutError("Motor não encerrou")
+        with trace.stage("storage_drain"):
+            monitor.drain()
+        if not monitor.tripped.is_set():
+            with trace.stage("emergency"):
+                s.store.reconcile_emergency()
+            with trace.stage("exit_record"):
                 with s.store.tx() as db:
                     event(db, "SERVER_EXIT", reason)
-        finally:
-            s.store.monitor.finish()
+            trace.final_check(monitor.cfg["timeout"])
+            with trace.stage("storage_full"):
+                monitor.finish(trace)
+        else:
+            health.log(s.root, "STORAGE_EXIT", "BLOCKED")
+        with trace.stage("unlock"):
             s.lock_file.close()
+        return not monitor.tripped.is_set()
 
 
 def serve():
+    notice = shutdown.notice_pipe()
     root = Path.home() / ".poly-practice"
     stopping = False
     repair = False
@@ -669,12 +691,6 @@ def serve():
     print("Prática · https://" + runtime.server.access.address + ":8501", flush=True)
     reason = "Falha técnica"
 
-    def abort():
-        try:
-            health.log(root, "SHUTDOWN_TIMEOUT")
-        finally:
-            os._exit(70)
-
     try:
         while not stopping:
             if repair:
@@ -687,13 +703,19 @@ def serve():
         health.log(root, "RUNTIME_FAILURE", health.error(exc))
         raise
     finally:
-        timer = threading.Timer(10, abort)
-        timer.daemon = True
-        timer.start()
-        health.log(root, "SERVER_EXIT", reason)
+        trace = shutdown.Trace(runtime, notice)
+        threading.Thread(target=trace.watch, daemon=True).start()
         try:
-            runtime.close(reason)
+            health.log(root, "SERVER_EXIT", reason)
+            if not runtime.close(reason, trace=trace):
+                raise RuntimeError("C2 · bloqueado")
         except Exception as exc:
-            health.log(root, "SHUTDOWN_FAILURE", health.error(exc))
-            os._exit(70)
-        timer.cancel()
+            try:
+                health.log(root, "SHUTDOWN_FAILURE", health.error(exc))
+                trace.stacks("abort")
+            finally:
+                os._exit(70)
+        finally:
+            trace.finished.set()
+            if notice:
+                notice.close()

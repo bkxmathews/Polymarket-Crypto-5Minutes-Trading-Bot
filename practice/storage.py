@@ -338,7 +338,7 @@ def collect(proc, timeout):
             return json.loads(output)
     except subprocess.TimeoutExpired:
         proc.kill()
-        proc.communicate()
+        proc.communicate(timeout=1)
         return dict(status="TIMEOUT")
     except ValueError:
         pass

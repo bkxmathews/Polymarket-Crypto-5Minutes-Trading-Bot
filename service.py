@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 BASE = Path(__file__).resolve().parent
 sys.path.append(str(BASE))
-from practice import health, maintenance  # noqa: E402 - isolated interpreter path above
+from practice import health, maintenance, shutdown  # noqa: E402 - isolated interpreter path above
 from practice.access import Access, provision, repair_tls  # noqa: E402
 
 ROOT = Path.home() / ".poly-practice"
@@ -47,13 +47,29 @@ def busy(path):
     return False
 
 
-def terminate(child, timeout=12):
+def terminate(child, timeout=shutdown.DRAIN + shutdown.MARGIN, notice=None):
     if child.poll() is not None:
         return
     child.terminate()
     try:
         child.wait(timeout)
     except subprocess.TimeoutExpired:
+        if notice:
+            # One bounded extension, only on the current worker's private pipe.
+            # Absolute monotonic deadline, never restart the clock on receipt.
+            os.set_blocking(notice.fileno(), False)
+            try:
+                deadline = float(notice.read(64) or b"0")
+            except ValueError:
+                deadline = 0
+            left = deadline - time.monotonic()
+            if 0 < left <= shutdown.MAX_CHECK + shutdown.CLEANUP:
+                log(f"STOP_CHECK_WAIT pid={child.pid} left={left:.3f}")
+                try:
+                    child.wait(left + shutdown.MARGIN)
+                    return
+                except subprocess.TimeoutExpired:
+                    pass
         log("STOP_TIMEOUT · SIGKILL")
         child.kill()
         try:
@@ -179,19 +195,29 @@ def supervise():
             log("CONFIGURED_IP_RETURNED")
         offline = False
         started = time.monotonic()
-        child = subprocess.Popen(PYTHON + [str(BASE / "run.py")])
-        log(f"WORKER_START pid={child.pid}")
-        try:
-            restart = monitor(child, probe, stopping)
-        except Exception as exc:
-            log("MONITOR_ERROR " + health.error(exc))
-            restart = True
-        finally:
-            terminate(child)
-            if adopted:
-                drain_helpers()
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb", buffering=0) as notice:
+            with os.fdopen(writer, "wb", buffering=0):
+                child = subprocess.Popen(
+                    PYTHON + [str(BASE / "run.py")],
+                    close_fds=True,
+                    pass_fds=(writer,),
+                    env=dict(os.environ, PRACTICE_EXIT_PIPE=str(writer)),
+                )
+            log(f"WORKER_START pid={child.pid}")
+            try:
+                restart = monitor(child, probe, stopping)
+            except Exception as exc:
+                log("MONITOR_ERROR " + health.error(exc))
+                restart = True
+            finally:
+                terminate(child, notice=notice)
+                if adopted:
+                    drain_helpers()
         if (child.returncode == 0 and not restart) or stopping():
             reason = "VOLUNTARY_STOP" if STOP.exists() else "PROCESS_EXIT"
+            if STOP.exists() and child.returncode != 0:
+                reason = "STOP_INCOMPLETE"
             log(f"{reason} code={child.returncode} signal={stopping_signal}")
             break
         if not budget.take(time.monotonic()):
@@ -316,17 +342,48 @@ def main(args):
                 print("\n".join(f.read().decode(errors="replace").splitlines()[-6:]))
         return
     if action == "stop":
+        offset = LOG.stat().st_size if LOG.exists() else 0
+        active = busy(ROOT / "worker.lock")
         STOP.touch()
         log("STOP_REQUEST · terminal")
-        for _ in range(120):
-            if not busy(LOCK):
-                break
+
+        # Include supervisor probe, signal delivery, kill/reap and helper drain.
+        def since_request():
+            with LOG.open("rb") as f:
+                f.seek(offset)
+                return f.read().decode(errors="replace")
+
+        start = time.monotonic()
+        deadline = start + 30
+        while busy(LOCK):
+            if time.monotonic() >= deadline:
+                if deadline > start + 30 or " STOP_CHECK_WAIT " not in since_request():
+                    break
+                deadline = start + 30 + shutdown.MAX_CHECK
             time.sleep(0.25)
         if busy(LOCK) or busy(ROOT / "worker.lock"):
             raise SystemExit(
                 "Processo ainda ativo. Confira o status ou encerre o modo manual com Ctrl+C."
             )
-        print("Serviço parado")
+        report = since_request()
+        if (
+            " STOP_INCOMPLETE " in report
+            or " STOP_TIMEOUT " in report
+            or (
+                active
+                and (
+                    " STORAGE_EXIT OK\n" not in report
+                    or " VOLUNTARY_STOP code=0 " not in report
+                )
+            )
+        ):
+            raise SystemExit(
+                "Parada incompleta · sem confirmação normal. Preserve o perfil e consulte service.log."
+            )
+        if active:
+            print("Serviço parado · STORAGE_EXIT OK")
+        else:
+            print("Serviço parado · sem worker inicial para confirmar")
         return
     if action in ("start", "boot"):
         if maintenance.blocked(ROOT):
