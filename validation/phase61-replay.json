@@ -1,0 +1,36 @@
+[
+  {
+    "channel": "aggTrade",
+    "synthetic": true,
+    "submitted": 1415,
+    "accepted": 1415,
+    "rejected": 0,
+    "usable": 7,
+    "consecutive": [
+      15,
+      15,
+      15,
+      15,
+      15,
+      15,
+      15
+    ]
+  },
+  {
+    "channel": "trade",
+    "synthetic": true,
+    "submitted": 5546,
+    "accepted": 5546,
+    "rejected": 0,
+    "usable": 7,
+    "consecutive": [
+      15,
+      15,
+      15,
+      15,
+      15,
+      15,
+      15
+    ]
+  }
+]

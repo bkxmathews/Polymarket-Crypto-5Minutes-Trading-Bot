@@ -1,0 +1,3 @@
+Binance WS trade ValueError('Valor de mercado inválido') None
+Binance WS aggTrade ValueError('Valor de mercado inválido') None
+Binance HTTP aggTrade ValueError('Valor de mercado inválido') None

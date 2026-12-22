@@ -1,5 +1,7 @@
 # Android • servidor de prática 6
 
+**[Fase 6.1 · Correção de ingestão no Termux](PHASE61.md)** · Atualize antes de usar os especialistas. Confira o backup, os testes e os três ensaios de rede no relatório.
+
 O aparelho 1 executa Termux, Python e o banco privado. O aparelho 2 só precisa do navegador após instalar uma vez o certificado público. A senha é exclusiva do painel. Nunca use senha financeira, frase de recuperação ou chave de carteira.
 
 ## Fase 6
@@ -24,7 +26,7 @@ test "$(git branch --show-current)" = bot-v2-development &&
 git pull --ff-only origin bot-v2-development &&
 git rev-parse HEAD &&
 bash install.sh &&
-python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6 &&
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6 tests.test_ingestion &&
 bash server.sh start &&
 sleep 7 &&
 bash server.sh status
@@ -57,7 +59,7 @@ Para atualizar a partir de 1c510c3, confira o relógio automático e o IP do ser
 ```sh
 cd ~/poly-practice &&
 bash install.sh &&
-python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6 &&
+python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6 tests.test_ingestion &&
 bash server.sh repair-tls
 ```
 
@@ -102,7 +104,7 @@ PY
   git pull --ff-only origin bot-v2-development
   pkg install -y openssl-tool
   bash install.sh
-  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6
+  python -W always::ResourceWarning -m unittest tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key tests.test_phase5 tests.test_android_quotes tests.test_phase6 tests.test_ingestion
 )
 ```
 

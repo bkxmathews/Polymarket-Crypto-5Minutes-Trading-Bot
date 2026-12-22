@@ -12,6 +12,7 @@ from practice.risk import control, command
 from tests.samples import m
 from tests import test_phase5 as old
 
+BASE = 1_798_000_000
 clock = dict(offset=0, uncertainty=0.05, n=4)
 
 
@@ -23,7 +24,7 @@ def tick(i, t, p=100, maker=False):
         f=i,
         l=i,
         m=maker,
-        T=int(t * 1000),
+        T=int((BASE + t) * 1000),
         p=str(p),
         q="2",
     )
@@ -34,7 +35,7 @@ def snapshot():
     for i in range(70):
         s.accept(
             tick(i, 279 + i, 100 + (i - 1) / 100, i % 2 == 0),
-            279 + i + 0.1,
+            BASE + 279 + i + 0.1,
             i,
             i + 0.02,
             clock,
@@ -63,32 +64,42 @@ class Streams(unittest.TestCase):
 
     def test_idle_and_offline(self):
         s = feeds.Series()
-        self.assertEqual(s.view(350, 70, clock, True, None)["state"], "CONNECTED_IDLE")
-        self.assertEqual(s.view(350, 70, clock, False, None)["state"], "OFFLINE")
         self.assertEqual(
-            snapshot().view(380, 100, clock, True, None)["quality"], "STALE"
+            s.view(BASE + 350, 70, clock, True, None)["state"], "CONNECTED_IDLE"
         )
-        self.assertFalse(snapshot().view(350, 70, None, True, None)["usable"])
+        self.assertEqual(s.view(BASE + 350, 70, clock, False, None)["state"], "OFFLINE")
+        self.assertEqual(
+            snapshot().view(BASE + 380, 100, clock, True, None)["quality"], "STALE"
+        )
+        self.assertFalse(snapshot().view(BASE + 350, 70, None, True, None)["usable"])
 
     def test_divergence_and_candles(self):
         s = snapshot()
-        self.assertEqual(s.bars[1][:5], [280, 100, 100.04, 100, 100.04])
+        self.assertEqual(s.bars[1][:5], [BASE + 280, 100, 100.04, 100, 100.04])
         self.assertAlmostEqual(s.bars[1][5], 600.12)
         self.assertAlmostEqual(s.bars[1][6], 400.08)
-        v = s.view(350, 70, clock, True, None)
+        v = s.view(BASE + 350, 70, clock, True, None)
         self.assertTrue(v["usable"])
-        self.assertEqual(v["bars"][-1][0], 335)
+        self.assertEqual(v["bars"][-1][0], BASE + 335)
         self.assertEqual(v["latency_ms"]["p99"], 100)
         self.assertEqual(v["queue_ms"]["p50"], 20)
-        bad = s.view(350, 70, clock, True, dict(price=95, trade=349, received=349))
+        bad = s.view(
+            BASE + 350,
+            70,
+            clock,
+            True,
+            dict(price=95, trade=BASE + 349, received=BASE + 349),
+        )
         self.assertEqual(bad["quality"], "DIVERGENCE")
         self.assertFalse(bad["usable"])
 
     def test_order_and_gaps(self):
         s = snapshot()
         for i, t in [(69, 349), (68, 348), (70, 347), (70, 349), (71, 370), (72, 366)]:
-            s.accept(tick(i, t), 366, 80, 80, clock, "Binance WS")
-        for k, n in dict(duplicate=1, out_of_order=2, expired=2, gaps=1).items():
+            s.accept(tick(i, t), BASE + 366, 80, 80, clock, "Binance WS")
+        for k, n in dict(
+            duplicate=1, out_of_order=2, expired=1, future=1, gaps=1
+        ).items():
             self.assertEqual(s.stats[k], n)
         self.assertEqual(len(s.bars), 1)
 
@@ -158,21 +169,21 @@ class Streams(unittest.TestCase):
     def test_trade_and_http_switch(self):
         s = snapshot()
         s.accept(
-            dict(e="trade", t=70, m=True, p="99", q="3", T=349000),
-            349.1,
+            dict(e="trade", t=70, m=True, p="99", q="3", T=BASE * 1000 + 349000),
+            BASE + 349.1,
             70,
             70,
             clock,
             "Binance WS",
         )
         self.assertEqual(s.bars[-1][4], 99)
-        s.accept(tick(501, 350), 350.2, 71, 71, clock, "Binance HTTP")
-        v = s.view(351, 72, clock, False, None)
+        s.accept(tick(501, 350), BASE + 350.2, 71, 71, clock, "Binance HTTP")
+        v = s.view(BASE + 351, 72, clock, False, None)
         self.assertEqual(v["state"], "HTTP")
         self.assertFalse(v["usable"])
         self.assertEqual(v["stats"]["source_change"], 1)
         with self.assertRaises(ValueError):
-            s.accept(tick(502, 351, p="NaN"), 351, 72, 72, clock, "Binance HTTP")
+            s.accept(tick(502, 351, p="NaN"), BASE + 351, 72, 72, clock, "Binance HTTP")
 
     def test_http_failure(self):
         h = fakehub()
@@ -191,7 +202,7 @@ class Learning(unittest.TestCase):
     seed = old.Prospective.seed
 
     def prepare(self):
-        self.feed = snapshot().view(350, 70, clock, True, None)
+        self.feed = snapshot().view(BASE + 350, 70, clock, True, None)
         self.feat = quant.features(
             m, *old.pair(), [(t, D(".495")) for t in (335, 340, 345)], 350
         )

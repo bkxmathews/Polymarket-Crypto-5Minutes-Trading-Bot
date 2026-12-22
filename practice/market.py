@@ -4,6 +4,7 @@ import json
 import re
 import time
 import urllib.request as http
+from urllib.error import HTTPError
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal as D
@@ -34,12 +35,21 @@ class NoRedirect(http.HTTPRedirectHandler):
         return None
 
 
+def open_public(req):
+    # HTTPError owns a response stream even when open() never enters the with block.
+    try:
+        return http.build_opener(NoRedirect).open(req, timeout=4)
+    except HTTPError as exc:
+        exc.close()
+        raise
+
+
 def get(url):
     require(url.startswith((CLOB, GAMMA, EVENTS)), "Origem bloqueada")
     req = http.Request(
         url, headers={"User-Agent": "PolyPractice/2.0", "Cache-Control": "no-cache"}
     )
-    with http.build_opener(NoRedirect).open(req, timeout=4) as r:
+    with open_public(req) as r:
         return json.loads(r.read(2000000), parse_float=D)
 
 

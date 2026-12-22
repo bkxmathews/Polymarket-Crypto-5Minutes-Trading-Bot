@@ -1,0 +1,56 @@
+[
+  {
+    "channel": "aggTrade",
+    "split": false,
+    "websocket": true,
+    "seconds": 6.002162455995858,
+    "errors": {
+      "WS_InvalidProxyStatus_403": 3,
+      "clock_proxy_tunnel_403": 2,
+      "coinbase_proxy_tunnel_403": 1
+    },
+    "totals": {
+      "accepted": 0,
+      "rejected": 0,
+      "candles_started": 0,
+      "closed_bars": 0,
+      "usable": 0
+    }
+  },
+  {
+    "channel": "aggTrade",
+    "split": true,
+    "websocket": true,
+    "seconds": 6.00253215200064,
+    "errors": {
+      "WS_InvalidProxyStatus_403": 6,
+      "clock_proxy_tunnel_403": 2,
+      "coinbase_proxy_tunnel_403": 1
+    },
+    "totals": {
+      "accepted": 0,
+      "rejected": 0,
+      "candles_started": 0,
+      "closed_bars": 0,
+      "usable": 0
+    }
+  },
+  {
+    "channel": "trade",
+    "split": false,
+    "websocket": true,
+    "seconds": 6.001557490999403,
+    "errors": {
+      "WS_InvalidProxyStatus_403": 3,
+      "clock_proxy_tunnel_403": 2,
+      "coinbase_proxy_tunnel_403": 1
+    },
+    "totals": {
+      "accepted": 0,
+      "rejected": 0,
+      "candles_started": 0,
+      "closed_bars": 0,
+      "usable": 0
+    }
+  }
+]

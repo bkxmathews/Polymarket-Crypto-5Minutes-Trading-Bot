@@ -5,11 +5,13 @@ from datetime import datetime
 import json
 import math
 import queue
+import re
 import statistics
 import threading
 import time
 from urllib import request
-from .market import ASSETS, NoRedirect, require
+from urllib.error import HTTPError, URLError
+from .market import ASSETS, open_public, require
 
 BASE = "https://api.binance.com/api/v3/"
 USD = "https://api.exchange.coinbase.com/products/BTC-USD/ticker"
@@ -19,7 +21,15 @@ AGE = 8
 
 def fetch(url):
     require(url == USD or url.startswith(BASE), "Fonte inválida")
-    with request.build_opener(NoRedirect).open(url, timeout=4) as response:
+    req = request.Request(
+        url,
+        headers={
+            "User-Agent": "PolyPractice/6.1",
+            "Accept": "application/json",
+            "Cache-Control": "no-cache",
+        },
+    )
+    with open_public(req) as response:
         return json.loads(response.read(200000))
 
 
@@ -75,10 +85,39 @@ class Clock:
         return dict(offset=offset, uncertainty=err, n=len(rows))
 
 
+def milliseconds(raw):
+    # Binance JSON in default timeUnit. Reject seconds, microseconds and coercions.
+    require(type(raw) is int and 10**12 <= raw < 10**13, "timestamp")
+    return raw / 1000
+
+
+def failure(exc):
+    if isinstance(exc, HTTPError):
+        return "HTTP_" + str(exc.code)
+    if isinstance(exc, URLError):
+        cause = exc.reason
+        tunnel = re.search(r"Tunnel connection failed: ([1-5][0-9]{2})\b", str(cause))
+        if tunnel:
+            return "proxy_tunnel_" + tunnel[1]
+        return "URLError_" + type(cause).__name__
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    if type(code) is int and 100 <= code <= 599:
+        return type(exc).__name__ + "_" + str(code)
+    return type(exc).__name__
+
+
 def positive(raw):
+    require(type(raw) in (str, int, float), "number")
     n = float(raw)
     require(math.isfinite(n) and 0 < n < 1e10, "Valor de mercado inválido")
     return n
+
+
+def amount(value, reason):
+    try:
+        return positive(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(reason) from None
 
 
 class Series:
@@ -86,6 +125,14 @@ class Series:
         self.bars = deque(maxlen=180)
         self.last = None
         self.stats = Counter()
+        self.rejected = Counter()
+        self.pending_check = False
+        self.ws_seen = None
+        self.ws_valid = None
+        self.ws_expiry = None
+        self.ws_since = None
+        self.ws_version = 0
+        self.transport = None
         self.lags = deque(maxlen=512)
         self.waits = deque(maxlen=512)
         self.source = None
@@ -98,51 +145,88 @@ class Series:
         self.bars.clear()
         self.first_bucket = None
 
+    def reject(self, reason, *, uncertain=False):
+        self.rejected[reason] += 1
+        self.stats[reason] += 1
+        if uncertain:
+            self.stats["invalid"] += 1
+            self.pending_check = True
+
+    def needs_http(self, mono, connected):
+        if not connected or self.source == "Binance HTTP":
+            return True
+        if self.ws_valid is None and self.ws_seen is not None:
+            return True
+        start = self.ws_valid if self.ws_valid is not None else self.ws_since
+        if self.ws_valid is not None:
+            return mono >= self.ws_expiry
+        return start is not None and mono - start >= AGE
+
     def accept(self, d, received, mono, processed, clock, source):
-        channel = d["e"]
-        require(channel in ("trade", "aggTrade"), "Canal inválido")
-        stamp = positive(d["T"]) / 1000
-        ident = d["a"] if channel == "aggTrade" else d["t"]
-        first, last = (d["f"], d["l"]) if channel == "aggTrade" else (ident, ident)
-        require(
-            type(d["m"]) is bool
-            and all(type(i) is int and i >= 0 for i in (ident, first, last))
-            and last >= first,
-            "Identidade inválida",
-        )
-        price, qty = positive(d["p"]), positive(d["q"])
-        if self.source != source:
-            if self.source:
-                self.gap("source_change")
-            self.last_id = self.last_raw = self.last = None
-            self.source = source
-        if self.last_id is not None:
-            if ident <= self.last_id:
-                self.stats[
-                    "duplicate" if ident == self.last_id else "out_of_order"
-                ] += 1
+        self.stats["received"] += 1
+        ws = source == "Binance WS"
+        self.stats["ws_received" if ws else "http_received"] += 1
+        if ws:
+            self.ws_seen = mono
+        try:
+            require(
+                isinstance(d, dict) and d.get("e") in ("trade", "aggTrade"), "channel"
+            )
+            channel = d["e"]
+            stamp = milliseconds(d.get("T"))
+            if ws and "E" in d:
+                milliseconds(d["E"])
+            ident = d.get("a" if channel == "aggTrade" else "t")
+            first, last = (
+                (d.get("f"), d.get("l")) if channel == "aggTrade" else (ident, ident)
+            )
+            require(
+                type(d.get("m")) is bool
+                and all(type(i) is int and 0 <= i < 2**63 for i in (ident, first, last))
+                and last >= first,
+                "identity",
+            )
+            price = amount(d.get("p"), "price")
+            qty = amount(d.get("q"), "quantity")
+        except ValueError as exc:
+            self.reject(
+                str(exc), uncertain=self.source is None or source == self.source
+            )
+            raise
+        # f/l and t refer to raw trades. Never compare aggregate IDs to trade IDs.
+        transport = (source, channel)
+        same = self.transport == transport
+        if self.last is not None:
+            if same and ident <= self.last_id:
+                self.reject("duplicate" if ident == self.last_id else "out_of_order")
                 return
             if stamp < self.last["trade"] or first <= self.last_raw:
-                self.stats["out_of_order"] += 1
+                self.reject("out_of_order" if same else "source_overlap")
                 return
         if not clock or clock["uncertainty"] > 1:
-            self.stats["unsynced"] += 1
-            self.bars.clear()
-            self.first_bucket = None
+            self.reject("unsynced")
             return
         lag = received + clock["offset"] - stamp
         wait = processed - mono
-        if (
-            lag < -clock["uncertainty"]
-            or wait < 0
-            or lag + wait + clock["uncertainty"] > AGE
-        ):
-            self.stats["expired"] += 1
+        if lag < -clock["uncertainty"]:
+            self.reject("future")
             return
-        if self.last_id is not None and (
-            ident != self.last_id + 1 or first != self.last_raw + 1
-        ):
-            self.gap("gaps")
+        if wait < 0 or lag + wait + clock["uncertainty"] > AGE:
+            self.reject("expired")
+            return
+        if self.last is not None:
+            if not same:
+                self.gap("source_change" if source != self.source else "channel_change")
+                self.lags.clear()
+                self.waits.clear()
+            elif ident != self.last_id + 1 or first != self.last_raw + 1:
+                self.gap("gaps")
+        self.transport = transport
+        self.source = source
+        self.pending_check = False
+        if ws:
+            self.ws_valid = mono
+            self.ws_expiry = mono + AGE - lag - clock["uncertainty"]
         self.last_id = ident
         self.last_raw = last
         self.lags.append(1000 * lag)
@@ -161,6 +245,7 @@ class Series:
         if self.first_bucket is None:
             self.first_bucket = bucket
         if not self.bars or bucket != self.bars[-1][0]:
+            self.stats["candles_started"] += 1
             self.bars.append([bucket, price, price, price, price, 0.0, 0.0, 0])
         row = self.bars[-1]
         row[2] = max(row[2], price)
@@ -177,6 +262,12 @@ class Series:
             source=self.source,
             clock=clock,
             stats=dict(self.stats),
+            rejections=dict(self.rejected),
+            ws_last_seen_s=None if self.ws_seen is None else mono - self.ws_seen,
+            ws_last_valid_s=None if self.ws_valid is None else mono - self.ws_valid,
+            observed_bars=len(self.bars),
+            closed_observed=0,
+            required=12,
             last=self.last,
             latency_ms=percentiles(self.lags),
             queue_ms=percentiles(self.waits),
@@ -190,11 +281,22 @@ class Series:
             and self.source == "Binance WS"
         ):
             out["state"] = "CONNECTED"
+        ws_recent = connected and self.ws_seen is not None and mono - self.ws_seen < AGE
+        if self.pending_check or (
+            self.last is None and self.rejected and (ws_recent or not connected)
+        ):
+            out.update(
+                state="RECEIVING_REJECTED" if ws_recent else "REJECTED",
+                quality="REJECTED",
+            )
+            if not clock or clock["uncertainty"] > 1:
+                out["quality"] = "CLOCK_UNKNOWN"
+            return out
         if not clock or clock["uncertainty"] > 1:
             out["quality"] = "CLOCK_UNKNOWN"
             return out
         if not self.last:
-            out["quality"] = "NO_TRADES"
+            out["quality"] = "NO_TRADES" if connected else "OFFLINE"
             return out
         now = wall + clock["offset"]
         age = now - self.last["trade"]
@@ -206,6 +308,8 @@ class Series:
             or age + clock["uncertainty"] > AGE
         ):
             out["state"] = "CONNECTED_IDLE" if connected else "OFFLINE"
+            if ws_recent and self.ws_seen != self.ws_valid:
+                out["state"] = "RECEIVING_REJECTED"
             out["quality"] = "STALE"
             return out
         if self.source == "Binance WS" and not connected:
@@ -227,6 +331,7 @@ class Series:
         closed = {
             r[0]: list(r) for r in self.bars if r[0] < end and r[0] != self.first_bucket
         }
+        out["closed_observed"] = len(closed)
         rows = []
         for t in range(end - 5, end - 305, -5):
             if t not in closed:
@@ -262,11 +367,12 @@ class Hub:
 
     def configure(self, assets):
         assets = tuple(sorted(assets))
-        if self.assets == assets:
-            return
         require(set(assets) <= set(ASSETS), "Ativo inválido")
-        self.stop.set()
         with self.lock:
+            if self.assets == assets:
+                return
+            self.stop.set()
+            self.errors.clear()
             self.assets = assets
             stop = self.stop = threading.Event()
             self.series = {a: Series() for a in assets}
@@ -290,48 +396,84 @@ class Hub:
 
     def submit(self, stop, asset, d, source, wall, mono):
         with self.lock:
-            if stop.is_set():
+            if stop is not self.stop or stop.is_set():
                 return
             try:
-                self.q.put_nowait((asset, d, source, wall, mono))
+                self.q.put_nowait(
+                    (asset, d, source, wall, mono, self.series[asset].ws_version)
+                )
                 self.high_water = max(self.high_water, self.q.qsize())
             except queue.Full:
+                self.series[asset].rejected["dropped"] += 1
                 self.series[asset].gap("dropped")
 
     def consume(self, stop, q):
         while not stop.is_set():
             try:
-                a, d, source, wall, mono = q.get(timeout=0.5)
+                a, d, source, wall, mono, version = q.get(timeout=0.5)
             except queue.Empty:
                 continue
-            with self.lock:
-                if stop.is_set():
-                    return
-                try:
-                    self.series[a].accept(
-                        d,
-                        wall,
-                        mono,
-                        time.monotonic(),
-                        self.clock.estimate(mono),
-                        source,
-                    )
-                except (ValueError, TypeError, KeyError, OverflowError):
-                    self.series[a].gap("invalid")
+            try:
+                with self.lock:
+                    if stop.is_set():
+                        return
+                    current = self.series[a]
+                    if version != current.ws_version and source == "Binance WS":
+                        current.reject("old_connection")
+                        continue
+                    if source == "Binance HTTP" and not current.needs_http(
+                        mono, a in self.connected
+                    ):
+                        current.stats["superseded_http"] += 1
+                        continue
+                    try:
+                        current.accept(
+                            d,
+                            wall,
+                            mono,
+                            time.monotonic(),
+                            self.clock.estimate(mono),
+                            source,
+                        )
+                    except ValueError:
+                        # Series has already recorded a bounded, field-specific reason.
+                        continue
+            finally:
+                q.task_done()
 
     def dispatch(self, stop, assets, raw, wall, mono):
-        frame = json.loads(raw)
-        d = frame["data"]
-        pair = d["s"]
-        asset = pair[:-4].lower()
-        require(
-            asset in assets
-            and pair == asset.upper() + "USDT"
-            and d["e"] == self.channel
-            and frame["stream"] == pair.lower() + "@" + self.channel,
-            "Canal divergente",
-        )
+        asset = None
+        reason = "frame"
+        try:
+            frame = json.loads(raw)
+            stream = frame["stream"]
+            d = frame["data"]
+            asset = stream.split("@")[0].removesuffix("usdt")
+            reason = "channel_asset"
+            require(
+                asset in assets
+                and stream == asset + "usdt@" + self.channel
+                and d["s"] == asset.upper() + "USDT"
+                and d["e"] == self.channel,
+                "Canal divergente",
+            )
+        except (KeyError, TypeError, ValueError, AttributeError):
+            with self.lock:
+                if not stop.is_set():
+                    self.errors[reason] += 1
+                    if asset in assets:
+                        series = self.series[asset]
+                        series.stats["received"] += 1
+                        series.stats["ws_received"] += 1
+                        series.ws_seen = mono
+                        series.reject(reason)
+            raise ValueError(reason) from None
         self.submit(stop, asset, d, "Binance WS", wall, mono)
+
+    def note_error(self, stop, provider, exc):
+        with self.lock:
+            if stop is self.stop:
+                self.errors[provider + "_" + failure(exc)] += 1
 
     def listen(self, stop, assets):
         delay = 1
@@ -350,22 +492,34 @@ class Hub:
                         if stop.is_set():
                             return
                         self.connected.update(assets)
+                        for a in assets:
+                            self.series[a].ws_since = time.monotonic()
                     while not stop.is_set():
                         try:
                             raw = ws.recv(timeout=1)
                         except TimeoutError:
                             continue
-                        self.dispatch(stop, assets, raw, time.time(), time.monotonic())
+                        try:
+                            self.dispatch(
+                                stop, assets, raw, time.time(), time.monotonic()
+                            )
+                        except ValueError:
+                            continue
                         delay = 1
             except Exception as exc:
-                with self.lock:
-                    self.errors["WS_" + type(exc).__name__] += 1
+                self.note_error(stop, "WS", exc)
             finally:
                 with self.lock:
                     if not stop.is_set():
                         self.connected.difference_update(assets)
                         for a in assets:
-                            self.series[a].gap("disconnects")
+                            series = self.series[a]
+                            series.ws_version += 1
+                            series.ws_seen = series.ws_valid = None
+                            if series.source == "Binance HTTP":
+                                series.stats["disconnects"] += 1
+                            else:
+                                series.gap("disconnects")
             stop.wait(delay)
             delay = min(60, delay * 2)
 
@@ -388,15 +542,18 @@ class Hub:
             if mono >= due:
                 try:
                     wall = time.time()
-                    stamp = fetch(BASE + "time")["serverTime"] / 1000
+                    stamp = milliseconds(fetch(BASE + "time")["serverTime"])
                     end = time.monotonic()
                     with self.lock:
                         if stop.is_set():
                             return
                         self.clock.add(stamp, wall, end - mono, end)
                 except Exception as exc:
-                    self.errors["clock_" + type(exc).__name__] += 1
-                due = mono + (30 if self.clock.estimate(time.monotonic()) else 3)
+                    self.note_error(stop, "clock", exc)
+                with self.lock:
+                    if stop.is_set():
+                        return
+                    due = mono + (30 if self.clock.estimate(time.monotonic()) else 3)
             if stop.is_set():
                 return
             if "btc" in assets and mono >= usd_due:
@@ -414,21 +571,34 @@ class Hub:
                             received=time.time(),
                         )
                 except Exception as exc:
-                    self.errors["coinbase_" + type(exc).__name__] += 1
+                    self.note_error(stop, "coinbase", exc)
             for a in assets:
                 if stop.is_set():
                     return
-                if a in self.connected or mono < next_http[a]:
-                    continue
+                with self.lock:
+                    if stop.is_set():
+                        return
+                    if (
+                        mono < next_http[a]
+                        or not self.clock.estimate(mono)
+                        or not self.series[a].needs_http(mono, a in self.connected)
+                    ):
+                        continue
                 next_http[a] = mono + 5
                 try:
                     rows = fetch(
                         BASE + "aggTrades?symbol=" + a.upper() + "USDT&limit=100"
                     )
                     wall, received = time.time(), time.monotonic()
+                    require(isinstance(rows, list), "HTTP payload")
                     for d in rows:
-                        if a in self.connected:
-                            break
+                        if (
+                            not isinstance(d, dict)
+                            or d.get("s", a.upper() + "USDT") != a.upper() + "USDT"
+                            or d.get("e", "aggTrade") != "aggTrade"
+                        ):
+                            self.submit(stop, a, {}, "Binance HTTP", wall, received)
+                            continue
                         self.submit(
                             stop,
                             a,
@@ -438,7 +608,7 @@ class Hub:
                             received,
                         )
                 except Exception as exc:
-                    self.errors["http_" + type(exc).__name__] += 1
+                    self.note_error(stop, "http", exc)
             stop.wait(0.5)
 
     def snapshot(self, a, wall):

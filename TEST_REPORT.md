@@ -1,5 +1,19 @@
 # Validação integrada V2
 
+## Fase 6.1 · Ingestão
+
+[Relatório e reprodução no Termux](PHASE61.md). Linux Cloud x86_64. Os 111 testes no Android se referem ao commit anterior, conforme o proprietário.
+
+|Validação final|Resultado|
+|---|---|
+|venv/bin/python -W always::ResourceWarning -m pytest -q · Python 3.12.14, OpenSSL 3.5.8|[142 testes e 3 subtestes, 64,66 s](validation/phase61-full.txt)|
+|Comando leve do relatório com /usr/bin/python3 · Python 3.13.5, OpenSSL 3.5.7|[122 testes, 39,603 s](validation/phase61-light.txt)|
+|python -W error::ResourceWarning -m unittest tests.test_ingestion tests.test_phase6|25 testes aprovados, incluídos nas suítes|
+|tools/mobile_smoke.py|[Chromium 360 px, HTTPS, PAUSE, emergência e continuidade](validation/phase61-mobile.txt)|
+|Ruff e node --check practice/app.js|Sem erros|
+
+Não houve ResourceWarning nas saídas finais. O tráfego público e o Android físico continuam pendentes. Os replays não demonstram desempenho econômico.
+
 ## Fase 6 · Validação final em Linux Cloud
 
 [Arquitetura, escopo e procedimentos no Termux](PHASE6.md). Todos os testes físicos relatados pelo proprietário se referem a versões anteriores. Não testamos a F6 em ARM64, Python 3.14.11 ou OpenSSL 4.1.1.

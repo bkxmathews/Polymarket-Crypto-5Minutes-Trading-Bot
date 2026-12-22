@@ -25,6 +25,20 @@ def main():
         report.update(seconds=time.monotonic() - start, cpu_s=time.process_time() - cpu)
         for item in report["feeds"].values():
             item["closed_bars"] = len(item.pop("bars"))
+            item["accepted"] = item["stats"].get("accepted", 0)
+            item["rejected"] = sum(item["rejections"].values())
+            item["candles_started"] = item["stats"].get("candles_started", 0)
+        report["totals"] = {
+            key: sum(item[key] for item in report["feeds"].values())
+            for key in (
+                "accepted",
+                "rejected",
+                "candles_started",
+                "closed_bars",
+                "usable",
+            )
+        }
+        report["totals"]["usable"] = int(report["totals"]["usable"])
         print(json.dumps(report, indent=2, allow_nan=False))
     finally:
         hub.configure(())
