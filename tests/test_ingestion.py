@@ -229,7 +229,7 @@ class Pipeline(unittest.TestCase):
             return {"serverTime": BASE * 1000}
 
         with patch.object(feeds, "fetch", side_effect=change):
-            h.poll(h.stop, h.assets)
+            h.synchronize(h.stop)
         self.assertFalse(h.clock.samples)
         self.assertFalse(h.series)
         self.assertFalse(h.errors)

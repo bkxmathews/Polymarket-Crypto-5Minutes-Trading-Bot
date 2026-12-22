@@ -24,7 +24,7 @@ def fetch(url):
     req = request.Request(
         url,
         headers={
-            "User-Agent": "PolyPractice/6.1",
+            "User-Agent": "PolyPractice/6.2",
             "Accept": "application/json",
             "Cache-Control": "no-cache",
         },
@@ -66,13 +66,28 @@ def percentiles(values):
 class Clock:
     def __init__(self):
         self.samples = deque(maxlen=9)
+        self.rtt = deque(maxlen=32)
 
     def add(self, server, wall, elapsed, end):
+        self.rtt.append(round(1000 * elapsed, 2))
+        require(0 <= elapsed <= 3, "clock_rtt")
         require(
-            math.isfinite(server) and abs(server - wall) < 300 and 0 <= elapsed <= 3,
-            "Relógio inválido",
+            math.isfinite(server) and abs(server - wall) < 300,
+            "clock_offset",
         )
         self.samples.append((end, server - wall - elapsed / 2, elapsed / 2))
+
+    def diagnostics(self, mono):
+        offsets = [x for t, x, _ in self.samples if 0 <= mono - t <= 150]
+        return dict(
+            rtt_ms=percentiles(self.rtt),
+            estimate=self.estimate(mono),
+            valid=len(offsets),
+            last_good_s=mono - self.samples[-1][0] if self.samples else None,
+            offset_std_ms=round(statistics.pstdev(offsets) * 1000, 2)
+            if len(offsets) > 1
+            else None,
+        )
 
     def estimate(self, mono):
         rows = [
@@ -92,6 +107,14 @@ def milliseconds(raw):
 
 
 def failure(exc):
+    if getattr(getattr(exc, "sent", None), "reason", None) == "keepalive ping timeout":
+        return "keepalive_timeout"
+    if type(exc) is ValueError and str(exc) in (
+        "clock_rtt",
+        "clock_offset",
+        "timestamp",
+    ):
+        return str(exc).removeprefix("clock_")
     if isinstance(exc, HTTPError):
         return "HTTP_" + str(exc.code)
     if isinstance(exc, URLError):
@@ -364,6 +387,11 @@ class Hub:
         self.threads = []
         self.contract = {}
         self.latest = {}
+        self.availability = {}
+        self.router = None
+        self.profile_error = None
+        self.progress_lock = threading.Lock()
+        self.progress_cache = None
 
     def configure(self, assets):
         assets = tuple(sorted(assets))
@@ -376,6 +404,7 @@ class Hub:
             self.assets = assets
             stop = self.stop = threading.Event()
             self.series = {a: Series() for a in assets}
+            self.availability = {a: deque(maxlen=300) for a in assets}
             self.connected = set()
             self.clock = Clock()
             self.q = queue.Queue(self.capacity)
@@ -384,7 +413,12 @@ class Hub:
             self.threads = []
             if not assets:
                 return
-            jobs = [(self.consume, (stop, self.q)), (self.poll, (stop, assets))]
+            jobs = [
+                (self.consume, (stop, self.q)),
+                (self.synchronize, (stop,)),
+                (self.monitor, (stop,)),
+                (self.poll, (stop, assets)),
+            ]
             if self.connect:
                 jobs.extend(
                     (self.listen, (stop, g)) for g in groups(assets, self.split)
@@ -471,6 +505,8 @@ class Hub:
         self.submit(stop, asset, d, "Binance WS", wall, mono)
 
     def note_error(self, stop, provider, exc):
+        if isinstance(exc, HTTPError):
+            exc.close()
         with self.lock:
             if stop is self.stop:
                 self.errors[provider + "_" + failure(exc)] += 1
@@ -478,6 +514,7 @@ class Hub:
     def listen(self, stop, assets):
         delay = 1
         while not stop.is_set():
+            connected_at = time.monotonic()
             try:
                 with self.connect(
                     url_for(assets, self.channel),
@@ -505,7 +542,8 @@ class Hub:
                             )
                         except ValueError:
                             continue
-                        delay = 1
+                        if time.monotonic() - connected_at >= 30:
+                            delay = 1
             except Exception as exc:
                 self.note_error(stop, "WS", exc)
             finally:
@@ -523,9 +561,9 @@ class Hub:
             stop.wait(delay)
             delay = min(60, delay * 2)
 
-    def poll(self, stop, assets):
-        due = usd_due = 0
-        next_http = {a: 0 for a in assets}
+    def synchronize(self, stop):
+        due = 0
+        failures = 0
         anchor = time.time() - time.monotonic()
         while not stop.is_set():
             mono = time.monotonic()
@@ -535,27 +573,44 @@ class Hub:
                         return
                     self.clock = Clock()
                     self.usd = None
-                    for a in assets:
+                    for a in self.assets:
                         self.series[a].gap("clock_jump")
+                failures = 0
                 anchor = time.time() - mono
                 due = 0
             if mono >= due:
                 try:
                     wall = time.time()
+                    started = time.monotonic()
                     stamp = milliseconds(fetch(BASE + "time")["serverTime"])
                     end = time.monotonic()
                     with self.lock:
                         if stop.is_set():
                             return
-                        self.clock.add(stamp, wall, end - mono, end)
+                        self.clock.add(stamp, wall, end - started, end)
+                        failures = 0
                 except Exception as exc:
+                    failures = min(4, failures + 1)
                     self.note_error(stop, "clock", exc)
                 with self.lock:
                     if stop.is_set():
                         return
-                    due = mono + (30 if self.clock.estimate(time.monotonic()) else 3)
+                    estimate = self.clock.estimate(time.monotonic())
+                    ready = estimate and estimate["uncertainty"] <= 1
+                    due = time.monotonic() + (
+                        min(20, 2**failures) if failures else 20 if ready else 3
+                    )
             if stop.is_set():
                 return
+            stop.wait(0.5)
+
+    def poll(self, stop, assets):
+        usd_due = 0
+        next_http = {a: 0 for a in assets}
+        idle = Counter()
+        stale_page = set()
+        while not stop.is_set():
+            mono = time.monotonic()
             if "btc" in assets and mono >= usd_due:
                 usd_due = mono + 6
                 try:
@@ -578,20 +633,53 @@ class Hub:
                 with self.lock:
                     if stop.is_set():
                         return
+                    mono = time.monotonic()
                     if (
                         mono < next_http[a]
                         or not self.clock.estimate(mono)
                         or not self.series[a].needs_http(mono, a in self.connected)
                     ):
                         continue
-                next_http[a] = mono + 5
+                    series = self.series[a]
+                    # fromId is inclusive and refers to aggregate IDs only.
+                    cursor = (
+                        series.last_id + 1
+                        if (
+                            series.transport
+                            and series.transport[1] == "aggTrade"
+                            and a not in stale_page
+                            and series.last
+                            and 0 <= mono - series.last["mono"] < 60
+                        )
+                        else None
+                    )
+                next_http[a] = time.monotonic() + 5
                 try:
                     rows = fetch(
-                        BASE + "aggTrades?symbol=" + a.upper() + "USDT&limit=100"
+                        BASE
+                        + "aggTrades?symbol="
+                        + a.upper()
+                        + "USDT&limit=100"
+                        + (f"&fromId={cursor}" if cursor is not None else "")
                     )
                     wall, received = time.time(), time.monotonic()
                     require(isinstance(rows, list), "HTTP payload")
+                    with self.lock:
+                        if stop.is_set():
+                            return
+                        floor = series.last_raw
+                        estimate = self.clock.estimate(received)
+                        series.stats["http_requests"] += 1
+                    sent = skipped = stale = 0
                     for d in rows:
+                        if (
+                            floor is not None
+                            and isinstance(d, dict)
+                            and type(d.get("l")) is int
+                            and 0 <= d["l"] <= floor
+                        ):
+                            skipped += 1
+                            continue
                         if (
                             not isinstance(d, dict)
                             or d.get("s", a.upper() + "USDT") != a.upper() + "USDT"
@@ -599,6 +687,20 @@ class Hub:
                         ):
                             self.submit(stop, a, {}, "Binance HTTP", wall, received)
                             continue
+                        stamp = d.get("T")
+                        if (
+                            estimate
+                            and type(stamp) is int
+                            and 10**12 <= stamp < 10**13
+                            and wall
+                            + estimate["offset"]
+                            - stamp / 1000
+                            + estimate["uncertainty"]
+                            > AGE
+                        ):
+                            stale += 1
+                            continue
+                        sent += 1
                         self.submit(
                             stop,
                             a,
@@ -607,9 +709,50 @@ class Hub:
                             wall,
                             received,
                         )
+                    with self.lock:
+                        if stop.is_set():
+                            return
+                        if stale and not sent and len(rows) == 100:
+                            stale_page.add(a)
+                        else:
+                            stale_page.discard(a)
+                        series.stats["http_known"] += skipped
+                        series.stats["http_stale"] += stale
+                        idle[a] = 0 if sent else min(3, idle[a] + 1)
+                        if not sent:
+                            next_http[a] = received + min(30, 5 * 2 ** idle[a])
                 except Exception as exc:
                     self.note_error(stop, "http", exc)
             stop.wait(0.5)
+
+    def monitor(self, stop):
+        while not stop.is_set():
+            for a in self.assets:
+                with self.lock:
+                    if stop.is_set():
+                        return
+                    v = self.snapshot(a, time.time())
+                    self.availability[a].append(
+                        (time.monotonic(), v["quality"], v["usable"])
+                    )
+            stop.wait(2)
+
+    def availability_report(self):
+        with self.lock:
+            traces = {a: list(samples) for a, samples in self.availability.items()}
+        result = {}
+        for a, items in traces.items():
+            dt = [min(3, max(0, j[0] - i[0])) for i, j in zip(items, items[1:])]
+            span = items[-1][0] - items[0][0] if items else 0
+            valid = sum(d for d, item in zip(dt, items) if item[2])
+            result[a] = dict(
+                samples=len(items),
+                span_s=round(span, 2),
+                observed_s=round(sum(dt), 2),
+                fraction=valid / sum(dt) if sum(dt) else None,
+                reasons=dict(Counter(i[1] for i in items)),
+            )
+        return result
 
     def snapshot(self, a, wall):
         with self.lock:
@@ -625,16 +768,29 @@ class Hub:
             )
 
     def report(self):
+        availability = self.availability_report()
+        # Avoid holding the queue lock for all seven percentile calculations.
         with self.lock:
+            generation = self.stop
+            assets = self.assets
+        views = {a: self.snapshot(a, time.time()) for a in assets}
+        router = self.router.status() if self.router else None
+        with self.lock:
+            if generation is not self.stop:
+                views, availability = {}, {}
             return dict(
                 channel=self.channel,
+                profile_error=self.profile_error,
+                sync=self.clock.diagnostics(time.monotonic()),
+                availability=availability,
+                market_ws=router,
                 split=self.split,
                 queue=self.q.qsize(),
                 capacity=self.capacity,
                 queue_peak=self.high_water,
                 websocket=bool(self.connect),
                 errors=dict(self.errors),
-                feeds={a: self.snapshot(a, time.time()) for a in self.assets},
+                feeds=views,
                 contracts={a: list(v) for a, v in self.contract.items()},
                 latest=dict(self.latest),
             )

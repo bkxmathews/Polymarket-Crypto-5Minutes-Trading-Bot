@@ -15,6 +15,8 @@ SCHEMA = """
 create table if not exists specialist_samples(
  cid text,asset text,start integer,horizon integer,version text,at real,regime text,
  prior real,x text,report text, primary key(cid,horizon,version));
+create index if not exists expert_review on specialist_samples(version,at);
+create index if not exists expert_valid on specialist_samples(asset,horizon,version,start) where x is not null;
 create index if not exists expert_window on specialist_samples(asset,horizon,version,start);
 """
 
@@ -89,16 +91,76 @@ def history(db, m, h, now):
        and o.source=? and s.cid<>? and s.x is not null order by s.start desc limit 460""",
         (m.asset, h, VERSION, m.start, now, SOURCE, m.cid),
     ).fetchall()[::-1]
+    return tuple(
+        [(json.loads(r["x"]), r["prior"], int(r["winner"] == "UP")) for r in part]
+        for part in partition(rows)
+    )
+
+
+def partition(rows):
     # Purge labels not yet available at either temporal boundary.
     check = rows[-40:]
     selection = [r for r in rows[:-40] if r["observed"] < check[0]["start"]][-60:]
     train = [r for r in rows if selection and r["observed"] < selection[0]["start"]][
         -360:
     ]
-    return tuple(
-        [(json.loads(r["x"]), r["prior"], int(r["winner"] == "UP")) for r in part]
-        for part in (train, selection, check)
-    )
+    return train, selection, check
+
+
+def progress(db, assets, now):
+    """Eligible counts for the next fit, independently of the latest inference."""
+    items = {}
+    for asset in assets:
+        windows = items[asset] = []
+        for h in range(3):
+            rows = db.execute(
+                """select s.start,o.observed from specialist_samples s
+                join outcomes o using(cid) where s.asset=? and s.horizon=? and s.version=?
+                and s.start+300<=? and s.at>=s.start and s.at<s.start+300 and s.x is not null
+                and o.source=? and o.observed>=s.start+300 and o.observed<?
+                order by s.start desc limit 460""",
+                (asset, h, VERSION, int(now // 300) * 300, SOURCE, now),
+            ).fetchall()[::-1]
+            train, selection, validation = map(len, partition(rows))
+            attempts, vectors = db.execute(
+                """select count(*),count(x) from specialist_samples
+                where asset=? and horizon=? and version=? and start>=? and at>? and at<=?""",
+                (asset, h, VERSION, now - 3900, now - 3600, now),
+            ).fetchone()
+            windows.append(
+                dict(
+                    horizon=h,
+                    eligible=len(rows),
+                    train=train,
+                    selection=selection,
+                    validation=validation,
+                    attempts_1h=attempts,
+                    vectors_1h=vectors,
+                    ready_to_fit=train >= 120 and selection == 60 and validation == 40,
+                )
+            )
+    return dict(at=now, by_asset=items, required=[120, 60, 40])
+
+
+# Fixed before evaluation. These ablations never influence the execution score.
+SIMPLE = {"trend_sign": ("trend", "ret60"), "flow_sign": ("flow", "pressure")}
+
+
+def sign(x, group, key):
+    value = x[group][key]
+    return int(value > 0) - int(value < 0)
+
+
+def simple_fit(train):
+    result = {}
+    for name, (group, key) in SIMPLE.items():
+        if not all(key in x[group] for x, _, _ in train):
+            continue
+        bins = defaultdict(list)
+        for x, _, y in train:
+            bins[sign(x, group, key)].append(y)
+        result[name] = {k: (1 + sum(v)) / (2 + len(v)) for k, v in bins.items()}
+    return result
 
 
 def stump(rows):
@@ -163,6 +225,7 @@ def fit(train, selection, check):
     if len(train) < 120 or len(selection) != 60 or len(check) != 40:
         return state
     base = scores([(p, y) for _, p, y in selection])
+    state["simple"] = simple_fit(train)
     gains = {}
     for name in MODELS:
         started = time.perf_counter_ns()
@@ -244,6 +307,10 @@ def predict(state, x, prior, at):
         return dict(report, reason="Fonte ou candles insuficientes")
     if not state["models"]:
         return report
+    report["simple"] = {
+        name: bins.get(sign(x, *SIMPLE[name]), float(prior))
+        for name, bins in state.get("simple", {}).items()
+    }
     report["baseline"] = state["baseline"]
     if "pairs" not in state:
         return dict(report, reason="Sem ganho na seleção")
@@ -277,10 +344,11 @@ def predict(state, x, prior, at):
 
 def prospective(db, now):
     groups = defaultdict(list)
+    paired_blocks = defaultdict(lambda: defaultdict(list))
     individual = defaultdict(list)
     for r in db.execute(
-        """select s.asset,s.horizon,s.regime,s.prior,s.report,o.winner from specialist_samples s join outcomes o using(cid)
-       where s.version=? and s.at<=? and o.observed<=? and o.observed>=s.start+300 and o.source=? and s.at<o.observed
+        """select s.start,s.asset,s.horizon,s.regime,s.prior,s.report,o.winner from specialist_samples s join outcomes o using(cid)
+       where s.version=? and s.at>=s.start and s.at<s.start+300 and s.at<=? and o.observed<=? and o.observed>=s.start+300 and o.source=? and s.at<o.observed
        order by s.at desc limit 5000""",
         (VERSION, now, now, SOURCE),
     ):
@@ -302,6 +370,42 @@ def prospective(db, now):
             **{k: a["up"] for k, a in p["agents"].items()},
         ).items():
             groups[key, name].append((float(value), int(r["winner"] == "UP")))
+        # Keep historical pre-ablation rows out of the new matched comparison.
+        if set(p.get("simple", {})) == set(SIMPLE):
+            y = int(r["winner"] == "UP")
+            for name, value in dict(
+                consensus=r["prior"],
+                f5=report["champion"],
+                ensemble=p["up"],
+                **p["simple"],
+                **{k: a["up"] for k, a in p["agents"].items()},
+            ).items():
+                paired_blocks[key, name][r["start"] // 3600].append(
+                    (float(value), float(r["prior"]), y)
+                )
+    comparison = {}
+    for (key, name), blocks in paired_blocks.items():
+        entries = [row for block in blocks.values() for row in block]
+        stats = scores([(q, y) for q, _, y in entries])
+        delta = sum((q - y) ** 2 - (ref - y) ** 2 for q, ref, y in entries) / len(
+            entries
+        )
+        ci = None
+        n = len(blocks)
+        if n >= 20:
+            residuals = [
+                sum((q - y) ** 2 - (ref - y) ** 2 - delta for q, ref, y in block)
+                for block in blocks.values()
+            ]
+            margin = (
+                1.96
+                * math.sqrt(n / (n - 1) * sum(v * v for v in residuals))
+                / len(entries)
+            )
+            ci = [delta - margin, delta + margin]
+        comparison.setdefault(key, {})[name] = dict(
+            stats, delta_brier=delta, hours=n, approx_ci95=ci
+        )
     table = {}
     for (key, name), pairs in groups.items():
         table.setdefault(key, {})[name] = scores(pairs)
@@ -314,4 +418,5 @@ def prospective(db, now):
         promotion=False,
         paired=table,
         individual=all_scored,
+        matched62=comparison,
     )

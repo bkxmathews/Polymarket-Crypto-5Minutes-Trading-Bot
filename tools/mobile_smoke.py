@@ -185,7 +185,13 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as pw:
         agent_state = page.evaluate("fetch('/agents').then(r=>r.json())")
         assert agent_state["real_blocked"] and agent_state["mode"] == "PAUSE"
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        print("Agents tab active, HTTPS PAUSE verified")
+        assert "btc" in agent_state["training"]["by_asset"]
+        page.get_by_text("Avaliar fora da amostra", exact=True).click()
+        page.get_by_text("Sem amostra prospectiva comum", exact=True).first.wait_for(
+            timeout=8000
+        )
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        print("Agents tab active, HTTPS PAUSE and matched scores verified")
         browser.close()
         with (
             closing(sqlite3.connect(home + "/.poly-practice/practice.sqlite")) as db,

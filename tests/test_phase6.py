@@ -193,7 +193,7 @@ class Streams(unittest.TestCase):
             raise OSError()
 
         with patch.object(feeds, "fetch", fail):
-            h.poll(h.stop, h.assets)
+            h.synchronize(h.stop)
         self.assertEqual(h.errors["clock_OSError"], 1)
 
 

@@ -1,5 +1,7 @@
 # Intervalo 5m • Polymarket em prática
 
+**[Fase 6.2 · Ingestão integrada, auditoria e treinamento](PHASE62.md)** · [Atualizar e medir no Termux](PHASE62.md#termux). A validação física desta revisão está pendente.
+
 **[Fase 6.1 · Correção de ingestão no Termux](PHASE61.md)** · Atualize antes de usar os especialistas. Confira o backup, os testes e os três ensaios de rede no relatório.
 
 **[Fase 6 · Especialistas em carteira separada](PHASE6.md)** · [Backup, atualização e reversão no Termux](PHASE6.md#termux) · [Resultados Cloud](TEST_REPORT.md). Comece em Pausa e abra Agentes. A estratégia principal continua F5. Treinamento depende de amostras novas e rótulos oficiais.

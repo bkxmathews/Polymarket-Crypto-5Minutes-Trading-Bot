@@ -1,5 +1,64 @@
 # Validação integrada V2
 
+## Fase 6.2 · Serviço integrado
+
+[Auditoria e instruções](PHASE62.md). Linux Cloud x86_64. A aprovação física de 122 testes refere-se à F6.1. Não houve teste desta revisão em Android, OpenSSL 4.1.1 ou Python 3.14.11. A consulta externa do relógio Binance foi bloqueada pelo proxy com 403.
+
+|Validação|Resultado|
+|---|---|
+|`venv/bin/python -W always::ResourceWarning -m pytest -q` · Python 3.12.14, OpenSSL 3.5.8|[154 testes e 3 subtestes em 73,01 s](validation/phase62-full.txt)|
+|Comando leve indicado em PHASE62.md com /usr/bin/python3 · Python 3.13.5, OpenSSL 3.5.7|[134 testes em 46,817 s](validation/phase62-light.txt)|
+|`/usr/bin/python3 -X tracemalloc=5 -W always::ResourceWarning -m unittest tests.test_integrated tests.test_ingestion`|[16 testes em 1,170 s](validation/phase62-resources.txt), sem ResourceWarning observado|
+|tools/mobile_smoke.py, Chromium 360 px|[Agentes, comparação, PAUSE, emergência e continuidade](validation/phase62-mobile.txt)|
+|Análise estática|Ruff nos arquivos Python alterados e node --check practice/app.js passaram|
+
+### Comparação controlada
+
+`python -m tests.compare62 120` em duas cópias simultâneas. A primeira usou practice/ extraído de cfc4b53 com o mesmo harness da segunda. A instrumentação de acesso ao navegador foi posteriormente simplificada e conferida em um ensaio curto. Dados externos sintéticos com quatro símbolos ativos, três sem negócios, relógio responsivo e erros de três segundos no HTTP auxiliar. HTTPS, threads e banco temporário reais. Contagens de inicialização incluem sondas, temporizadores e requisições HTTPS. Não representam threads simultâneas.
+
+|Métrica|[Antes](validation/phase62-before.json)|[Depois](validation/phase62-after.json)|
+|---|---:|---:|
+|Duração|120,74 s|120,85 s|
+|Terceira chamada do relógio|9,54 s|6,05 s|
+|Maior intervalo entre chamadas|37,53 s|20,03 s|
+|Inicializações de threads|858|322|
+|Pico amostrado de threads|19|21|
+|CPU do processo|1,665 s|1,768 s|
+|Leituras com quatro ativos utilizáveis|19/60|21/60|
+|Decisões|175|175|
+|Vetores válidos / registros|0/14|4/14|
+
+Houve menos criação repetida e menor interferência dos pedidos auxiliares no agendamento do relógio. O pico amostrado de threads e o tempo de CPU subiram. Uma única comparação depende do alinhamento entre o aquecimento e a abertura dos horizontes. Não demonstra superioridade de canal ou melhora sustentada no Android. O ensaio separado test_overlap_filtered_before_queue processou 100 segundos simulados com cinco consultas, 500 linhas conhecidas filtradas e zero inserções na fila, contra 2.000 sobreposições reproduzidas no tratamento original a cada cinco segundos.
+
+### Ensaios em PAUSE
+
+`python -W always::ResourceWarning -m tests.soak62 600` e `python -W always::ResourceWarning -m tests.soak62 180`. Executados com mensagens sintéticas regulares nos sete ativos, indisponibilidade de Coinbase injetada, consultas do painel via TLS, SQLite temporário e sonda a cada dois segundos. O processo de teste inclui gerador e cliente. O teste longo começou durante a integração, com pools reutilizáveis, relógio independente, fallback incremental e sonda já presentes. As melhorias finais de SQLite, leitura de progresso, comparação estatística e telemetria foram verificadas no segundo ensaio e na regressão. Não atribuir o teste de 600 s ao binário final. Supervisor e recuperação de listener foram exercitados pelos testes de regressão, fora desse gerador.
+
+|Métrica|[Intermediária](validation/phase62-soak.json)|[Final](validation/phase62-last.json)|
+|---|---:|---:|
+|Duração|600,005 s|180,004 s|
+|Sondagens HTTPS com sucesso|301/301|91/91|
+|HTTPS p50 / p95 / p99 em ms|5 / 6 / 12|4 / 7 / 14|
+|Disponibilidade de cada ativo incluindo aquecimento|87,31%|56,56%|
+|CPU acumulada|10,90 s|2,80 s|
+|RSS inicial / final / pico em KiB|27.628 / 35.216 / 35.216|28.008 / 33.888 / 33.888|
+|Threads inicial / final / pico|14 / 22 / 22|14 / 22 / 22|
+|Pico da fila|2|1|
+|Decisões / registros / vetores|840 / 42 / 35|252 / 21 / 14|
+|Ordens principais e experimentais|0|0|
+|SQLite integrity_check|ok|ok|
+
+O aquecimento consumiu cerca de 76–78 s em cada execução. A espera de escrita p95 na revisão final foi 8,53 ms e a retenção p95 foi 2,25 ms. Não há evidência suficiente para excluir vazamento lento. A taxa sintética não deve ser extrapolada para o aparelho. Os vetores desse ensaio não têm rótulos reais. O teste test_pause_fit_restart_label_and_compare utiliza 230 exemplos artificiais, força a segunda confirmação em PAUSE, verifica ajuste, reinício, oito previsões pareadas e liberação dos escores somente após o horário do rótulo simulado. Nenhum resultado financeiro de fixture é reportado como desempenho.
+
+### Arquivos da revisão
+
+- practice/engine.py, feeds.py, market.py, traffic.py, stream.py e lab.py implementam coleta e coordenação.
+- practice/ledger.py e experts.py trazem índices, tempos SQLite, elegibilidade e comparação de modelos.
+- practice/health.py, web.py, diagnostics.py e app.js implementam diagnóstico, segurança de acesso e painel.
+- tools/phase62_integrated.py, phase62_learning.py, phase62_profile.py e mobile_smoke.py cobrem operação e inspeção.
+- tests/test_phase62.py, test_phase6.py, test_ingestion.py, test_integrated.py, test_server.py, soak62.py e compare62.py cobrem regressões e ensaios.
+- README.md, ANDROID_INSTALL.md, PHASE62.md, TEST_REPORT.md e validation/phase62-* contêm instruções e evidências.
+
 ## Fase 6.1 · Ingestão
 
 [Relatório e reprodução no Termux](PHASE61.md). Linux Cloud x86_64. Os 111 testes no Android se referem ao commit anterior, conforme o proprietário.

@@ -90,6 +90,7 @@ class Security(unittest.TestCase):
 
     def test_routes(self):
         b = self.b
+        self.assertEqual(b.request("/health/ingestion")[0], 403)
         for path in ["/agents", "/state", "/research", "/app.js", "/control", "/logs"]:
             self.assertEqual(b.request(path)[0], 401)
         for action in ["KILL", "RESET", "RUN", "SAVE", "PAUSE", "STOP"]:
@@ -136,6 +137,24 @@ class Security(unittest.TestCase):
         previous = b.cookie
         self.assertEqual(b.request("/logout", {})[0], 200)
         self.assertIsNone(Access(self.root).session(previous))
+
+    def test_profile_and_private_diagnostics(self):
+        folder = self.root / "stream"
+        folder.mkdir()
+        (folder / "profile").write_text("trade split")
+        self.s.shutdown()
+        self.s.done.set()
+        self.s.wake.set()
+        self.s.worker.join(5)
+        self.s.server_close()
+        self.s.lock_file.close()
+        self.s = start_server(self.root, 0)
+        threading.Thread(target=self.s.serve_forever, daemon=True).start()
+        b = Browser(self.ca, self.s.server_port)
+        self.assertEqual(b.login(self.pw)[0], 303)
+        self.assertEqual(b.request("/health/ingestion")[0], 403)
+        profile = json.loads(b.request("/agents")[1])
+        self.assertEqual((profile["channel"], profile["split"]), ("trade", True))
 
     def test_expiry_and_restart(self):
         self.b.login(self.pw)

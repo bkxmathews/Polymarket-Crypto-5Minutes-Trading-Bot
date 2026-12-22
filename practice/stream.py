@@ -147,6 +147,18 @@ class Router:
         self.closing = threading.Event()
         self.thread = None
         self.error = None
+        self.failures = 0
+        self.received = None
+
+    def status(self):
+        with self.lock:
+            return dict(
+                enabled=bool(self.connect),
+                subscriptions=len(self.tapes),
+                failures=self.failures,
+                error=self.error,
+                last_s=time.monotonic() - self.received if self.received else None,
+            )
 
     def update(self, tapes):
         if not self.connect:
@@ -177,6 +189,7 @@ class Router:
                 ) as ws:
                     active = set()
                     ping = last = time.monotonic()
+                    connected_at = last
                     while not done.is_set():
                         with self.lock:
                             tapes = self.tapes.copy()
@@ -214,6 +227,7 @@ class Router:
                         except TimeoutError:
                             continue
                         last = time.monotonic()
+                        self.received = last
                         if raw == "PONG":
                             continue
                         payload = json.loads(raw, parse_float=D)
@@ -222,16 +236,20 @@ class Router:
                             if t and not t.closed.is_set():
                                 try:
                                     t.receive(item, time.time())
-                                    delay = 1
+                                    if last - connected_at >= 30:
+                                        delay = 1
                                     self.error = None
                                 except (ValueError, TypeError, KeyError) as exc:
                                     with t.lock:
                                         t.errors["market"] = type(exc).__name__
             except Exception as exc:
-                self.error = type(exc).__name__
+                from .feeds import failure
+
                 with self.lock:
                     if done.is_set():
                         return
+                    self.error = failure(exc)
+                    self.failures += 1
                     for tape in self.tapes.values():
                         with tape.lock:
                             tape.last.pop("market", None)

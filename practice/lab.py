@@ -20,6 +20,7 @@ class Lab:
         self.connect = stream.optional_connector()
         self.router = stream.Router(self.connect)
         self.hub = feeds.Hub(self.connect)
+        self.hub.router = self.router
         self.fitted = {}
         self.tape_lock = threading.RLock()
 
@@ -123,6 +124,18 @@ class Lab:
         series.append((now, up.mid))
         self.series[a] = ((m.cid, epoch), series)
         tape = self.feed(m).snapshot(now, reference)
+        if not recorded:
+            # Cycle-end sweep still expires stale probes. No writer for an idle book.
+            with self.store.tx(False) as db:
+                pending = db.execute(
+                    "select 1 from lab_trials where cid=? and observed is null limit 1",
+                    (m.cid,),
+                ).fetchone()
+                orders = db.execute(
+                    "select 1 from lab_orders where cid=? limit 1", (m.cid,)
+                ).fetchone()
+            if not pending and not orders:
+                return
         chart = charts.analyze(series, now, feat, tape)
         prior = baseline["prior"]
         x = learning.vector(feat, chart, prior)
@@ -392,6 +405,10 @@ class Lab:
             latency=feed.get("latency_ms"),
             reference="CLOB.closed.tokens.winner",
             champion=base["up"],
+            audit="DADOS_APROVADOS"
+            if x
+            else ("DADOS_INSUFICIENTES" if not feed["usable"] else "VETO"),
+            trained=list(state["models"]),
             signal="ABSTER",
             reason=p["reason"],
             quote={
@@ -418,6 +435,7 @@ class Lab:
                 or not 0 <= now - at <= 3
                 or max(up.stamp, down.stamp) > at
             ):
+                report["audit"] = "VETO"
                 report["reason"] = "Sem confirmação ou cotação tardia"
             elif p["ready"]:
                 audit(m, up, down, now, c)
@@ -445,6 +463,7 @@ class Lab:
                         spot,
                         challenger=True,
                     )
+                    report["audit"] = "CANDIDATO" if candidate else "SEM_ENTRADA"
                     report.update(
                         signal=review["signal"],
                         reason=review["reason"],

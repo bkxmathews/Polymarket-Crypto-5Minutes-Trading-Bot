@@ -1,6 +1,8 @@
 """Read-only public endpoints. No auth, redirects or order API."""
 
 import json
+from contextlib import contextmanager
+from .traffic import gate
 import re
 import time
 import urllib.request as http
@@ -35,13 +37,16 @@ class NoRedirect(http.HTTPRedirectHandler):
         return None
 
 
+@contextmanager
 def open_public(req):
     # HTTPError owns a response stream even when open() never enters the with block.
-    try:
-        return http.build_opener(NoRedirect).open(req, timeout=4)
-    except HTTPError as exc:
-        exc.close()
-        raise
+    with gate(req).request():
+        try:
+            with http.build_opener(NoRedirect).open(req, timeout=4) as response:
+                yield response
+        except HTTPError as exc:
+            exc.close()
+            raise
 
 
 def get(url):

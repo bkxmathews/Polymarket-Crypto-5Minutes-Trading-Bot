@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 import time
 import uuid
 from datetime import datetime
@@ -21,10 +22,12 @@ def reason(e):
     return type(e).__name__ + " " + str(getattr(e, "code", ""))
 
 
-def pair(m, data):
+def pair(m, data, executor=None):
     start = time.monotonic()
-    with ThreadPoolExecutor(2) as pool:
+    with nullcontext(executor) if executor else ThreadPoolExecutor(2) as pool:
         futures = [pool.submit(book, m, side) for side in ("UP", "DOWN")]
+    for f in futures:
+        f.exception()
     data["pair_ms"] = round((time.monotonic() - start) * 1000)
     books = []
     errors = []
@@ -71,9 +74,9 @@ def reference(raw, up, now, data):
     return True
 
 
-def confirm_pair(m, up, down, c, data):
+def confirm_pair(m, up, down, c, data, executor=None):
     check = {}
-    fresh = pair(m, check)
+    fresh = pair(m, check, executor)
     now = time.time()
     audit(m, *fresh, now, c)
     data["confirmation_ms"] = check["pair_ms"]
@@ -100,6 +103,7 @@ class Engine:
         self.session = uuid.uuid4().hex
         self.history = {}
         self.background = False
+        self.workers = self.books = None
         self.next_settle = {}
         self.next_label = {}
         self.label_check = 0
@@ -149,7 +153,7 @@ class Engine:
                 raw = get(GAMMA + f"{a}-updown-5m-{start}")
                 data["gamma_ms"] = round((time.monotonic() - clock) * 1000)
                 m = contract(raw, a, start)
-                up, down = pair(m, data)
+                up, down = pair(m, data, self.books)
                 now = time.time()
                 feed = self.lab.hub.snapshot(a, now)
                 if raw.get("orderMinSize") is not None:
@@ -213,6 +217,13 @@ class Engine:
                 with self.store.tx(False) as db:
                     p = quant.predict(db, m, up, down, now)
                     pos = exits.position(db, m.cid)
+                    fresh_horizon = (
+                        feat["observations"] >= 4
+                        and not db.execute(
+                            "select 1 from forecasts where cid=? and horizon=? and version=?",
+                            (m.cid, p["horizon"], quant.VERSION),
+                        ).fetchone()
+                    )
                 log.update(decision="PREVISÃO", forecast=p)
             with stage(
                 data, 4, dict(asks=[data["up"], data["down"]], fee=m.fee)
@@ -229,20 +240,22 @@ class Engine:
                 )
             data["shadow"] = shadow
             with stage(data, 8, dict(horizon=p["horizon"])) as log:
-                with self.store.tx() as db:
-                    recorded = feat["observations"] >= 4 and quant.record(
-                        db,
-                        m,
-                        p,
-                        dict(
-                            forecast=p,
-                            features=feat,
-                            offers=offers,
-                            shadow=shadow,
-                            legacy=info["signal"],
-                            mode=mode,
-                        ),
-                    )
+                recorded = False
+                if fresh_horizon:
+                    with self.store.tx() as db:
+                        recorded = quant.record(
+                            db,
+                            m,
+                            p,
+                            dict(
+                                forecast=p,
+                                features=feat,
+                                offers=offers,
+                                shadow=shadow,
+                                legacy=info["signal"],
+                                mode=mode,
+                            ),
+                        )
                 log.update(
                     decision="REGISTRADA"
                     if recorded
@@ -288,8 +301,8 @@ class Engine:
                 )
 
             intent = None
-            if recorded and mode == "RUN" and needs_confirmation:
-                confirm_pair(m, up, down, c, data)
+            if recorded and mode in ("RUN", "PAUSE") and needs_confirmation:
+                confirm_pair(m, up, down, c, data, self.books)
             if recorded and not pos and mode == "RUN":
                 with stage(data, 6, dict(policy=adaptive.VERSION, mode=mode)) as log:
                     with self.store.tx(False) as db:
@@ -345,7 +358,7 @@ class Engine:
                 if c["adaptive_exit"] and proposal["decision"] == "VENDER":
                     with stage(data, 7, dict(sale=pos["id"])) as log:
                         if needs_confirmation and not data.get("confirmed"):
-                            confirm_pair(m, up, down, c, data)
+                            confirm_pair(m, up, down, c, data, self.books)
                         time.sleep(0.25)
                         latest = book(m, pos["side"])
                         receipt = exits.execute(
@@ -549,7 +562,9 @@ class Engine:
         if self.background:
             self.lab.hub.configure(c["assets"] if mode in ("RUN", "PAUSE") else ())
         self.lab.cancel_streams(c["assets"] if mode in ("RUN", "PAUSE") else ())
-        with ThreadPoolExecutor(12) as pool:
+        with (
+            nullcontext(self.workers) if self.workers else ThreadPoolExecutor(6)
+        ) as pool:
             tasks = []
             for oid in due[:8]:
                 self.next_settle[oid] = now + 30
@@ -588,8 +603,14 @@ class Engine:
     def loop(self, wake, done):
         try:
             self.background = True
+            # Separate bounded pools prevent workers waiting for work on their own pool.
+            self.workers = ThreadPoolExecutor(6, thread_name_prefix="cycle")
+            self.books = ThreadPoolExecutor(6, thread_name_prefix="book")
             self._loop(wake, done)
         finally:
+            for pool in (self.workers, self.books):
+                if pool:
+                    pool.shutdown(wait=False, cancel_futures=True)
             self.lab.hub.configure(())
             self.lab.cancel_streams()
 

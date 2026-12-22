@@ -1,0 +1,4 @@
+Prática · https://[IP-privado]:8501
+Agents tab active, HTTPS PAUSE and matched scores verified
+Browser closed, new decisions 4
+OK 360px tabs, controls, emergency reload

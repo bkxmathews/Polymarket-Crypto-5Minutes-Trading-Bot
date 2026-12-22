@@ -1,0 +1,108 @@
+{
+  "elapsed": 120.74425797000004,
+  "cpu_s": 1.665152632,
+  "peak_sampled_threads": 19,
+  "thread_starts": 858,
+  "clock_s": [
+    0.0,
+    3.52,
+    9.54,
+    44.56,
+    82.09,
+    119.61
+  ],
+  "usable_per_sample": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4,
+    4
+  ],
+  "queue_peak": 1,
+  "fixture": true,
+  "rows": {
+    "decisions": 175,
+    "specialist_samples": 14,
+    "orders": 0,
+    "lab_orders": 0
+  },
+  "vectors": 0,
+  "integrity": "ok",
+  "events": [
+    [
+      "PAUSE",
+      1
+    ],
+    [
+      "RECOVERY",
+      1
+    ],
+    [
+      "SAVE",
+      1
+    ],
+    [
+      "SERVER_START",
+      1
+    ],
+    [
+      "UNDERLYING",
+      35
+    ]
+  ]
+}

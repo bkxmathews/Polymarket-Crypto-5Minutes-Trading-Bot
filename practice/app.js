@@ -9,6 +9,7 @@ const val=x=>x==null?'—':Number(x).toFixed(3)
 const metric=(k,v)=>'<div class="card"><small>'+k+'</small><div class="value">'+v+'</div></div>'
 const actions='<div class="actions"><button class="primary" data-c="RUN">Iniciar</button><button data-c="PAUSE">Pausar</button><button data-c="STOP">Encerrar</button></div>'
 const keys={risk_fraction:'Fração máxima da banca (0,05 = 5%)',lab_fraction:'Fração máxima ML (laboratório)',kelly:'Fração de Kelly',edge:'Margem líquida mínima por cota',depth_fraction:'Fração máxima da profundidade',per_order:'Máximo por ordem',per_asset:'Máximo por ativo',total:'Exposição total',daily:'Perda diária UTC',drawdown:'Drawdown máximo',slots:'Posições simultâneas',price:'Preço máximo',spread:'Spread máximo',slip:'Slippage máximo',momentum:'Movimento mínimo V2',interval:'Intervalo em segundos'}
+let paired=null,pairedTime=null
 let tab=0,data,init=false,comparison='',loading=false
 async function compare(){
  if(loading)return
@@ -16,11 +17,14 @@ async function compare(){
  try{
   const r=await fetch('/research',{cache:'no-store'})
   if(!r.ok)throw Error()
-  const report=(await r.json()).phase4
+  const full=await r.json()
+  paired=full.phase6.matched62
+  pairedTime=Date.now()/1000
+  const report=full.phase4
   const labels={v2_signal:'Momentum V2',phase3_signal:'Estatística F3',adaptive:'ML F4',phase5:'Limite F5',phase6:'Especialistas F6'}
   if(report.f6_since){report.comparison_since=report.f6_since;report.comparison=report.f6_comparison}
   comparison=report.comparison_since?'<p class="sub">Desde '+new Date(report.comparison_since*1000).toLocaleString('pt-BR')+' · consulta '+time(Date.now()/1000)+'</p>'+Object.entries(report.comparison).map(([arm,v])=>'<div class="line"><b>'+esc(labels[arm])+'</b> · PnL '+cash(v.realized_micro)+' · exposição atual '+cash(v.exposure_micro)+'<br>Encerradas '+v.closed+' · drawdown '+cash(v.max_drawdown_micro)+' · acerto direcional '+(v.directional_accuracy==null?'—':(v.directional_accuracy*100).toFixed(1)+'%')+'</div>').join(''):'<p>Aguardando primeira amostra F5.</p>'
- }catch(e){comparison='<p>Pesquisa indisponível.</p>'}
+ }catch(e){paired=null;pairedTime=null;comparison='<p>Pesquisa indisponível.</p>'}
  loading=false
  draw()
 }
@@ -136,7 +140,7 @@ async function send(action,settings){
 }
 async function refresh(){
  try{
- const r=await fetch('/state',{cache:'no-store'})
+ const r=await fetch('/state',{cache:'no-store',signal:AbortSignal.timeout(6000)})
  if(r.status===401)return location.replace('/')
  if(!r.ok)throw Error()
  data=await r.json()
@@ -146,7 +150,12 @@ async function refresh(){
 }
 let telemetry=null,fetchingAgents=false
 refresh()
-setInterval(refresh,1500)
+let statusPending=false
+setInterval(async()=>{
+ if(statusPending||document.hidden)return
+ statusPending=true
+ try{await refresh()}finally{statusPending=false}
+},1500)
 
 async function loadAgents(){
  if(fetchingAgents)return
@@ -167,14 +176,33 @@ function chart(rows){
 function agentView(){
  const t=telemetry
  if(!t)return '<p>Telemetria indisponível</p>'
- return '<h2>Especialistas F6</h2><p>Laboratório · '+esc(t.channel)+' · '+time(t.at)+' · fila '+t.queue+'/'+t.capacity+'</p><p style="overflow-wrap:anywhere">Falhas '+esc(JSON.stringify(t.errors))+'</p>'+data.config.assets.map(a=>{
+ const rss=t.resources.rss_kib
+ return '<h2>Especialistas F6</h2><article class="card" style="overflow-wrap:anywhere">'+
+ '<b>'+esc(t.channel)+' · '+(t.split?'split':'multiplex')+' · '+(t.websocket?'WS habilitado':'HTTP')+'</b> · '+time(t.at)+
+ (t.profile_error?'<p>'+esc(t.profile_error)+'</p>':'')+
+ '<p>Fila '+t.queue+'/'+t.capacity+' · pico '+t.queue_peak+' · threads '+t.resources.threads+' · RSS '+(rss==null?'indisponível':(rss/1024).toFixed(1)+' MiB')+' · CPU acumulada '+val(t.resources.cpu_s)+' s</p>'+
+ 'Relógio · '+t.sync.valid+' amostras · RTT p95 '+val(t.sync.rtt_ms.p95)+' ms · desvio do offset '+val(t.sync.offset_std_ms)+' ms'+
+ '<p>SQLite · espera p95 '+val(t.sqlite.wait_ms.p95)+' ms · escrita p95 '+val(t.sqlite.hold_ms.p95)+' ms</p>Falhas externas '+esc(JSON.stringify(t.errors))+
+ '<p>WS CLOB · '+(t.market_ws?.enabled?'habilitado':'desativado')+' · falhas '+esc(t.market_ws?.failures)+' · último erro '+esc(t.market_ws?.error)+'</p>'+
+ '<button id="compare">Avaliar fora da amostra</button>'+(pairedTime?'<p>Consulta '+time(pairedTime)+' · grupos por ativo, horizonte e regime</p>':'')+'</article>'+data.config.assets.map(a=>{
  const f=t.feeds[a],r=t.latest[a],p=r?.prediction
  if(!f)return '<p>'+esc(a.toUpperCase())+' · coleta inativa</p>'
- const lag=f.latency_ms
- return '<article class="card" style="overflow-wrap:anywhere"><h3>'+esc(a.toUpperCase())+' · '+esc(f.state)+'</h3>'+esc(f.source)+' · '+esc(f.quality)+' · idade '+val(f.age)+' s<br>Relógio '+val(f.clock?.offset)+' ± '+val(f.clock?.uncertainty)+' s<br>p50 / 95 / 99 ms · '+[lag.p50,lag.p95,lag.p99].map(val).join(' / ')+' · fila p95 '+val(f.queue_ms.p95)+'<br>Aceitos WS '+(f.stats.ws||0)+' · HTTP '+(f.stats.http||0)+' · barras consecutivas '+f.bars.length+'/'+f.required+'<br>Rejeições '+esc(JSON.stringify(f.rejections))+'<br>Contadores '+esc(JSON.stringify(f.stats))+
+ const lag=f.latency_ms,availability=t.availability[a]
+ const progress=(t.training.by_asset[a]||[]).map(w=>
+ '<div class="line">H'+w.horizon+' · '+w.vectors_1h+'/'+w.attempts_1h+' vetores na última hora · '+w.eligible+' rotulados na janela<br>'+
+ w.train+'/120 · '+w.selection+'/60 · '+w.validation+'/40 · '+(w.ready_to_fit?'apto para ajuste':'coletando')+'</div>').join('')
+ const scores=Object.entries(paired||{}).filter(([k])=>k.startsWith(a+'/')).map(([key,values])=>
+ '<h4>'+esc(key)+'</h4>'+Object.entries(values).map(([k,v])=>'<div class="line">'+esc(k)+' · n '+v.n+' · Brier '+val(v.brier)+' · log loss '+val(v.log_loss)+'</div>').join('')).join('')
+ const reasons={CLOCK_UNKNOWN:'Sincronização insuficiente',INCOMPLETE:'Janela de barras incompleta',NO_TRADES:'Sem negócios observados',REJECTED:'Dados rejeitados',STALE:'Cotação expirada',DISCONNECTED:'WS desconectado',DIVERGENCE:'Divergência entre fontes',OK:'Dados utilizáveis'}
+ return '<article class="card" style="overflow-wrap:anywhere"><h3>'+esc(a.toUpperCase())+' · '+esc(f.state)+'</h3>'+esc(f.source)+' · '+esc(reasons[f.quality]||f.quality)+' · idade '+val(f.age)+' s'+
+ '<p>Disponibilidade '+(availability?.fraction==null?'em medição':(100*availability.fraction).toFixed(1)+'%')+' · '+val(availability?.observed_s)+' s observados · até 10 min</p>'+
+ 'Offset '+val(f.clock?.offset)+' ± '+val(f.clock?.uncertainty)+' s<br>p50 / 95 / 99 ms · '+[lag.p50,lag.p95,lag.p99].map(val).join(' / ')+' · fila p95 '+val(f.queue_ms.p95)+
+ '<br>Aceitos WS '+(f.stats.ws||0)+' · HTTP '+(f.stats.http||0)+' · barras consecutivas '+f.bars.length+'/'+f.required+'<br>Rejeições '+esc(JSON.stringify(f.rejections))+'<br>Contadores '+esc(JSON.stringify(f.stats))+
+ '<h4>Próximo ajuste · '+time(t.training.at)+'</h4>Treino · seleção · validação'+progress+
+ (pairedTime?(scores||'<p>Sem amostra prospectiva comum</p>'):'')+
  '<h4>Binance · '+esc(a.toUpperCase())+'USDT · fechamento 5 s</h4>'+chart(f.bars.map(b=>[b[0]+5,b[4]]))+(a==='btc'?'<p>Coinbase BTCUSD · '+val(f.btc_usd?.price)+'</p>':'')+
  '<h4>Polymarket · UP · ponto médio</h4>'+chart(t.contracts[a]||[])+
- (!p?'<p>Sem avaliação nesta sessão</p>':'<h4>Última avaliação · '+new Date(r.at*1000).toLocaleString('pt-BR')+'</h4>'+esc(r.contract)+' · '+esc(p.version)+' · '+esc(r.regime)+' · '+r.elapsed_us+' µs<p>'+esc(r.signal)+' · '+esc(r.reason)+' · '+esc(r.execution)+'</p>Treino / seleção / validação · '+[p.train,p.selection,p.validation].join(' / ')+'<p>UP '+val(p.up)+' · mercado '+val(p.prior)+' · Wilson local '+val(p.low)+' – '+val(p.high)+'</p>'+
+ (!p?'<p>Sem avaliação nesta sessão</p>':'<h4>Última avaliação · '+new Date(r.at*1000).toLocaleString('pt-BR')+'</h4>'+esc(r.contract)+' · '+esc(p.version)+' · '+esc(r.regime)+' · '+r.elapsed_us+' µs<p>Ajustados · '+esc(r.trained?.join(', ')||'nenhum')+'<br>Auditoria · '+esc(r.audit)+'<br>Estrategista · '+esc(r.signal)+' · '+esc(r.reason)+' · '+esc(r.execution)+'</p>Treino / seleção / validação · '+[p.train,p.selection,p.validation].join(' / ')+'<p>UP '+val(p.up)+' · mercado '+val(p.prior)+' · Wilson local '+val(p.low)+' – '+val(p.high)+'</p>'+
  Object.entries(p.agents).map(([name,v])=>'<div class="line"><b>'+esc(name)+' · '+esc(v.version)+'</b> · '+esc(v.status)+'<br>UP '+val(v.up)+' · peso '+val(v.weight)+' · contribuição '+val(v.contribution)+'<br>Wilson '+val(v.low)+' – '+val(v.high)+' · n '+esc(v.local_n)+'<br>Brier '+val(v.validation?.brier)+' · log loss '+val(v.validation?.log_loss)+'<br>Treino '+esc(v.fit_us)+' µs · previsão '+v.inference_us+' µs<p>'+esc(JSON.stringify(v.inputs))+'</p></div>').join(''))+'</article>'
  }).join('')
 }

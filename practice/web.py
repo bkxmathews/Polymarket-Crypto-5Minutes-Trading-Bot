@@ -2,7 +2,7 @@
 
 import json
 import socket
-from . import health
+from . import health, diagnostics
 import secrets
 import signal
 from http.cookies import SimpleCookie, CookieError
@@ -32,8 +32,10 @@ def snapshot(store):
         latest = rows("select * from sessions order by started desc limit 1")[0]
         markets = {
             r["asset"]: dict(json.loads(r["data"]), at=r["at"])
+            for asset in ASSETS
             for r in db.execute(
-                "select * from decisions where id in (select max(id) from decisions group by asset)"
+                "select asset,data,at from decisions where asset=? order by id desc limit 1",
+                (asset,),
             )
         }
         for m in markets.values():
@@ -160,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return self.send({}, 403)
-        if self.path == "/health":
+        if self.path in ("/health", "/health/ingestion"):
             srv = self.server
             token = self.headers.get("X-Practice-Probe")
             if self.client_address[0] != srv.server_address[0] or not health.authorized(
@@ -176,6 +178,12 @@ class Handler(BaseHTTPRequestHandler):
             report.update(
                 nonce=token.split(".")[1], mode=mode, generation=srv.generation
             )
+            if self.path == "/health/ingestion":
+                report["ingestion"] = diagnostics.compact(srv.hub)
+                report["ingestion"]["sqlite"] = srv.store.timings()
+                report["ingestion"]["training"] = diagnostics.progress(
+                    srv.hub, srv.store
+                )
             return self.send(report)
         session = self.session()
         if not session:
@@ -191,6 +199,10 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.store.tx(False) as db:
                 mode = control(db)[0]
             report.update(
+                resources=diagnostics.resources(),
+                sqlite=self.server.store.timings(),
+                training=diagnostics.progress(self.server.hub, self.server.store),
+                http=diagnostics.traffic.report(),
                 schema="agents-1",
                 at=time.time(),
                 beats=self.server.pulse.snapshot()["beats"],
@@ -361,7 +373,10 @@ class SecureServer(ThreadingHTTPServer):
                     tls.do_handshake()
                     self.finish_request(tls, address)
         except OSError as exc:
-            self.warning("TLS_OR_CLIENT_ERROR", health.error(exc))
+            self.warning(
+                "TLS_OR_CLIENT_ERROR",
+                health.error(exc) + " " + str(getattr(exc, "reason", None) or "-")[:60],
+            )
         except Exception:
             self.handle_error(request, address)
         finally:
@@ -422,6 +437,18 @@ def start_server(root, port=8501):
     server.done = threading.Event()
     engine = Engine(server.store)
     server.hub = engine.lab.hub
+    profile = root / "stream" / "profile"
+    if profile.exists():
+        try:
+            channel, layout = profile.read_text().split()
+            require(
+                channel in ("trade", "aggTrade") and layout in ("multiplex", "split"),
+                "Perfil inválido",
+            )
+            server.hub.channel = channel
+            server.hub.split = layout == "split"
+        except (OSError, ValueError):
+            server.hub.profile_error = "Perfil inválido. Usando aggTrade multiplex"
     engine.pulse = server.pulse
     engine.lab.pulse = server.pulse
     server.worker = threading.Thread(

@@ -80,7 +80,8 @@ assert not ({'web3','py_clob_client_v2','py_clob_client','redis','dotenv','nauti
                 timeout=2,
                 context=browser.ctx,
             )
-        self.assertEqual(caught.exception.code, 403)
+        with caught.exception as response:
+            self.assertEqual(response.code, 403)
 
     def test_bad_config(self):
         for bad in (

@@ -1,0 +1,345 @@
+{
+  "duration_s": 600.0052693250036,
+  "attempts": 301,
+  "pids": [
+    87016
+  ],
+  "errors": {},
+  "modes": {
+    "PAUSE": 301
+  },
+  "https_ms": {
+    "p50": 5,
+    "p95": 6,
+    "p99": 12
+  },
+  "resources": {
+    "threads": {
+      "first": 14,
+      "last": 22,
+      "peak": 22
+    },
+    "rss_kib": {
+      "first": 27628,
+      "last": 35216,
+      "peak": 35216
+    },
+    "native_threads": {
+      "first": 14,
+      "last": 22,
+      "peak": 22
+    }
+  },
+  "cpu_s": 10.896238652000001,
+  "windows": {
+    "bnb": {
+      "seconds": {
+        "CLOCK_UNKNOWN": 8.01,
+        "INCOMPLETE": 68.15,
+        "OK": 523.84
+      },
+      "observed_s": 600.0,
+      "unknown_s": 0.0,
+      "fraction": 0.8730634878532566,
+      "fraction_total": 0.8730584005759007
+    },
+    "btc": {
+      "seconds": {
+        "CLOCK_UNKNOWN": 8.01,
+        "INCOMPLETE": 68.15,
+        "OK": 523.84
+      },
+      "observed_s": 600.0,
+      "unknown_s": 0.0,
+      "fraction": 0.8730634878532566,
+      "fraction_total": 0.8730584005759007
+    },
+    "doge": {
+      "seconds": {
+        "CLOCK_UNKNOWN": 8.01,
+        "INCOMPLETE": 68.15,
+        "OK": 523.84
+      },
+      "observed_s": 600.0,
+      "unknown_s": 0.0,
+      "fraction": 0.8730634878532566,
+      "fraction_total": 0.8730584005759007
+    },
+    "eth": {
+      "seconds": {
+        "CLOCK_UNKNOWN": 8.01,
+        "INCOMPLETE": 68.15,
+        "OK": 523.84
+      },
+      "observed_s": 600.0,
+      "unknown_s": 0.0,
+      "fraction": 0.8730634878532566,
+      "fraction_total": 0.8730584005759007
+    },
+    "hype": {
+      "seconds": {
+        "CLOCK_UNKNOWN": 8.01,
+        "INCOMPLETE": 68.15,
+        "OK": 523.84
+      },
+      "observed_s": 600.0,
+      "unknown_s": 0.0,
+      "fraction": 0.8730634878532566,
+      "fraction_total": 0.8730584005759007
+    },
+    "sol": {
+      "seconds": {
+        "CLOCK_UNKNOWN": 8.01,
+        "INCOMPLETE": 68.15,
+        "OK": 523.84
+      },
+      "observed_s": 600.0,
+      "unknown_s": 0.0,
+      "fraction": 0.8730634878532566,
+      "fraction_total": 0.8730584005759007
+    },
+    "xrp": {
+      "seconds": {
+        "CLOCK_UNKNOWN": 8.01,
+        "INCOMPLETE": 68.15,
+        "OK": 523.84
+      },
+      "observed_s": 600.0,
+      "unknown_s": 0.0,
+      "fraction": 0.8730634878532566,
+      "fraction_total": 0.8730584005759007
+    }
+  },
+  "latest": {
+    "resources": {
+      "pid": 87016,
+      "cpu_s": 11.171316619,
+      "threads": 22,
+      "rss_kib": 35216,
+      "native_threads": 22
+    },
+    "http": {
+      "gamma-api.polymarket.com": {
+        "cooldown_s": 0
+      },
+      "clob.polymarket.com": {
+        "cooldown_s": 0
+      },
+      "api.binance.com": {
+        "cooldown_s": 0
+      },
+      "api.exchange.coinbase.com": {
+        "cooldown_s": 0
+      }
+    },
+    "sync": {
+      "rtt_ms": {
+        "p50": 20.09,
+        "p95": 20.14,
+        "p99": 20.17
+      },
+      "estimate": {
+        "offset": -0.00039480873238062486,
+        "uncertainty": 0.010224329911579844,
+        "n": 7
+      },
+      "valid": 7,
+      "last_good_s": 13.130808401001559,
+      "offset_std_ms": 0.2
+    },
+    "stream": {
+      "channel": "aggTrade",
+      "split": false,
+      "ws": true,
+      "profile_error": null
+    },
+    "queue_peak": 2,
+    "errors": {
+      "coinbase_TimeoutError": 97
+    },
+    "market_ws": {
+      "enabled": false,
+      "subscriptions": 0,
+      "failures": 0,
+      "error": null,
+      "last_s": null
+    },
+    "assets": {
+      "bnb": {
+        "quality": "OK",
+        "state": "LIVE",
+        "usable": true,
+        "bars": 60,
+        "source": "Binance WS",
+        "latency": {
+          "p50": 40.04,
+          "p95": 40.52,
+          "p99": 40.6
+        },
+        "stats": {
+          "received": 4245,
+          "ws_received": 4245,
+          "unsynced": 42,
+          "accepted": 4203,
+          "ws": 4203,
+          "candles_started": 120
+        }
+      },
+      "btc": {
+        "quality": "OK",
+        "state": "LIVE",
+        "usable": true,
+        "bars": 60,
+        "source": "Binance WS",
+        "latency": {
+          "p50": 40.04,
+          "p95": 40.54,
+          "p99": 40.57
+        },
+        "stats": {
+          "received": 4246,
+          "ws_received": 4246,
+          "unsynced": 43,
+          "accepted": 4203,
+          "ws": 4203,
+          "candles_started": 120
+        }
+      },
+      "doge": {
+        "quality": "OK",
+        "state": "LIVE",
+        "usable": true,
+        "bars": 60,
+        "source": "Binance WS",
+        "latency": {
+          "p50": 40.06,
+          "p95": 40.52,
+          "p99": 40.63
+        },
+        "stats": {
+          "received": 4245,
+          "ws_received": 4245,
+          "unsynced": 43,
+          "accepted": 4202,
+          "ws": 4202,
+          "candles_started": 120
+        }
+      },
+      "eth": {
+        "quality": "OK",
+        "state": "LIVE",
+        "usable": true,
+        "bars": 60,
+        "source": "Binance WS",
+        "latency": {
+          "p50": 40.04,
+          "p95": 40.51,
+          "p99": 40.59
+        },
+        "stats": {
+          "received": 4246,
+          "ws_received": 4246,
+          "unsynced": 43,
+          "accepted": 4203,
+          "ws": 4203,
+          "candles_started": 120
+        }
+      },
+      "hype": {
+        "quality": "OK",
+        "state": "LIVE",
+        "usable": true,
+        "bars": 60,
+        "source": "Binance WS",
+        "latency": {
+          "p50": 40.06,
+          "p95": 40.53,
+          "p99": 40.58
+        },
+        "stats": {
+          "received": 4245,
+          "ws_received": 4245,
+          "unsynced": 43,
+          "accepted": 4202,
+          "ws": 4202,
+          "candles_started": 120
+        }
+      },
+      "sol": {
+        "quality": "OK",
+        "state": "LIVE",
+        "usable": true,
+        "bars": 60,
+        "source": "Binance WS",
+        "latency": {
+          "p50": 40.05,
+          "p95": 40.53,
+          "p99": 40.6
+        },
+        "stats": {
+          "received": 4245,
+          "ws_received": 4245,
+          "unsynced": 43,
+          "accepted": 4202,
+          "ws": 4202,
+          "candles_started": 120
+        }
+      },
+      "xrp": {
+        "quality": "OK",
+        "state": "LIVE",
+        "usable": true,
+        "bars": 60,
+        "source": "Binance WS",
+        "latency": {
+          "p50": 40.05,
+          "p95": 40.52,
+          "p99": 40.58
+        },
+        "stats": {
+          "received": 4245,
+          "ws_received": 4245,
+          "unsynced": 43,
+          "accepted": 4202,
+          "ws": 4202,
+          "candles_started": 120
+        }
+      }
+    }
+  },
+  "fixture": true,
+  "rows": {
+    "decisions": 840,
+    "specialist_samples": 42,
+    "orders": 0,
+    "lab_orders": 0
+  },
+  "vectors": 35,
+  "integrity": "ok",
+  "events": [
+    [
+      "PAUSE",
+      1
+    ],
+    [
+      "RECOVERY",
+      1
+    ],
+    [
+      "SAVE",
+      1
+    ],
+    [
+      "SERVER_START",
+      1
+    ],
+    [
+      "SHADOW_RESULT",
+      81
+    ],
+    [
+      "UNDERLYING",
+      140
+    ]
+  ]
+}

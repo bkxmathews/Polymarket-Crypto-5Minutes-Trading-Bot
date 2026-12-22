@@ -153,9 +153,10 @@ class Probe:
         self.ctx.verify_flags |= ssl.VERIFY_X509_STRICT
         self.ctx.load_verify_locations(cafile=str(access.ca))
 
-    def check(self, timeout=TIMEOUT):
+    def check(self, timeout=TIMEOUT, *, diagnostic=False):
         started = time.monotonic()
         nonce = signed(self.secret)
+        path = "/health/ingestion" if diagnostic else "/health"
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
             raw.settimeout(timeout)
             raw.connect((self.address, self.port))
@@ -173,7 +174,7 @@ class Probe:
                     tls.do_handshake()
                     tls.sendall(
                         (
-                            f"GET /health HTTP/1.0\r\nHost: {self.address}:{self.port}\r\n"
+                            f"GET {path} HTTP/1.0\r\nHost: {self.address}:{self.port}\r\n"
                             f"X-Practice-Probe: {nonce}\r\n\r\n"
                         ).encode()
                     )
@@ -181,7 +182,7 @@ class Probe:
                         r.begin()
                         if r.status != 200:
                             raise ConnectionError(r.status, "probe")
-                        result = json.loads(r.read(16384))
+                        result = json.loads(r.read(65536 if diagnostic else 16384))
                     if result["nonce"] != nonce.split(".")[1]:
                         raise ValueError("Resposta inválida")
                     result["ms"] = round(1000 * (time.monotonic() - started))

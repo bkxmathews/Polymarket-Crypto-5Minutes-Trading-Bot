@@ -1,6 +1,8 @@
 """Single local simulated venue. BEGIN IMMEDIATE serializes workers and controls."""
 
 import json
+import threading
+from collections import deque
 import sqlite3
 import time
 import uuid
@@ -120,6 +122,8 @@ def apply(db, oid):
 class Ledger:
     def __init__(self, path):
         self.path = path
+        self.timing_lock = threading.Lock()
+        self.write_ms = deque(maxlen=256)
         with closing(self.connect()) as db:
             db.execute("pragma journal_mode=WAL")
             from . import experts
@@ -145,9 +149,30 @@ class Ledger:
     @contextmanager
     def tx(self, write=True):
         with closing(self.connect()) as db:
+            start = time.monotonic()
             db.execute("begin immediate" if write else "begin")
+            acquired = time.monotonic()
             yield db
             db.commit()
+            if write:
+                with self.timing_lock:
+                    self.write_ms.append(
+                        (
+                            (acquired - start) * 1000,
+                            (time.monotonic() - acquired) * 1000,
+                        )
+                    )
+
+    def timings(self):
+        from .feeds import percentiles
+
+        with self.timing_lock:
+            rows = list(self.write_ms)
+        return dict(
+            n=len(rows),
+            wait_ms=percentiles([r[0] for r in rows]),
+            hold_ms=percentiles([r[1] for r in rows]),
+        )
 
     def reserve(self, intent, now=None, evidence=None, *, review=None):
         from .risk import validate
