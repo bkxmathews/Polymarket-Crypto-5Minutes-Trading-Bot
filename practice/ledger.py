@@ -127,6 +127,7 @@ class Connection(sqlite3.Connection):
 class Ledger:
     def __init__(self, path):
         self.path = path
+        self.monitor = None
         self.gate = emergency.shared(path)
         self.timing_lock = threading.Lock()
         self.write_ms = deque(maxlen=256)
@@ -148,7 +149,11 @@ class Ledger:
 
     def connect(self, timeout=5):
         db = sqlite3.connect(
-            self.path, isolation_level=None, timeout=timeout, factory=Connection
+            self.path.resolve().as_uri() + "?mode=rw" if self.monitor else self.path,
+            uri=bool(self.monitor),
+            isolation_level=None,
+            timeout=timeout,
+            factory=Connection,
         )
         db.gate = self.gate
         try:
@@ -161,6 +166,27 @@ class Ledger:
 
     @contextmanager
     def tx(self, write=True, *, timeout=5):
+        if not self.monitor:
+            with self.transaction(write, timeout) as db:
+                yield db
+            return
+        from . import maintenance
+
+        self.monitor.guard()
+        try:
+            with self.transaction(write, timeout) as db:
+                yield db
+                self.monitor.guard()
+        except sqlite3.Error as e:
+            status = maintenance.st.classify(e)
+            if status in maintenance.FATAL:
+                self.monitor.trip(
+                    status + "_" + getattr(e, "sqlite_errorname", "UNKNOWN")
+                )
+            raise
+
+    @contextmanager
+    def transaction(self, write, timeout):
         with closing(self.connect(timeout)) as db:
             start = time.monotonic()
             db.execute("begin immediate" if write else "begin")

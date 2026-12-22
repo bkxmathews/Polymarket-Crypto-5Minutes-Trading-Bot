@@ -1,16 +1,26 @@
 """Controle HTTPS local sem Upgrade. Origem WSS de teste, sem tocar no perfil real."""
 
 from pathlib import Path
-import ssl, socket, time, threading, secrets, tempfile, json, sqlite3, sys, os
+import ssl
+import socket
+import time
+import threading
+import secrets
+import tempfile
+import json
+import sqlite3
+import sys
 from collections import Counter
 from contextlib import closing
 
 sys.path.insert(0, str(Path.cwd()))
 from practice import access, feeds, risk
+
+sys.path.append(str(Path.home() / ".poly-practice/stream"))
 from websockets.server import ServerProtocol
 from practice.ledger import Ledger
 
-sys.path.append(str(Path.home() / ".poly-practice/stream"))
+
 import websockets
 from practice.transport import Broker
 

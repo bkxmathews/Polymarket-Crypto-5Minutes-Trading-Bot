@@ -42,6 +42,8 @@ def main():
         print(json.dumps(report, indent=2, allow_nan=False))
     finally:
         hub.configure(())
+        if hasattr(hub.connect, "stop"):
+            hub.connect.stop()
 
 
 if __name__ == "__main__":

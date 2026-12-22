@@ -2,7 +2,7 @@
 
 import json
 import socket
-from . import health, diagnostics
+from . import health, diagnostics, maintenance
 import secrets
 import signal
 from http.cookies import SimpleCookie, CookieError
@@ -182,9 +182,15 @@ class Handler(BaseHTTPRequestHandler):
             srv.pulse.beat("https", "RESPONDING")
             report = srv.pulse.snapshot()
             report.update(
-                nonce=token.split(".")[1], mode=mode, generation=srv.generation
+                nonce=token.split(".")[1],
+                mode=mode,
+                generation=srv.generation,
+                storage=srv.store.monitor.report,
             )
-            if self.path == "/health/ingestion":
+            if (
+                self.path == "/health/ingestion"
+                and not srv.store.monitor.tripped.is_set()
+            ):
                 report["ingestion"] = diagnostics.compact(srv.hub)
                 report["ingestion"]["sqlite"] = srv.store.timings()
                 report["ingestion"]["training"] = diagnostics.progress(
@@ -198,10 +204,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({}, 401)
         if self.path == "/emergency":
             return self.send(
-                dict(emergency=self.server.store.gate.inspect(), csrf=session[2])
+                dict(
+                    emergency=self.server.store.gate.inspect(),
+                    storage=self.server.store.monitor.report,
+                    csrf=session[2],
+                )
             )
+        if self.server.store.monitor.tripped.is_set() and self.path in (
+            "/state",
+            "/research",
+            "/agents",
+        ):
+            return self.send(dict(error="C2 · armazenamento bloqueado"), 503)
         if self.path == "/state":
-            return self.send(dict(snapshot(self.server.store), csrf=session[2]))
+            return self.send(
+                dict(
+                    snapshot(self.server.store),
+                    storage=self.server.store.monitor.report,
+                    csrf=session[2],
+                )
+            )
         if self.path == "/agents":
             from .paper import dump
 
@@ -441,6 +463,7 @@ def start_server(root, port=8501):
         lock.close()
         raise RuntimeError("Outra instância já controla o banco")
     try:
+        cfg = maintenance.before(root)
         access = Access(root)
         server = SecureServer((access.address, port), Handler)
     except BaseException:
@@ -453,6 +476,7 @@ def start_server(root, port=8501):
         server.secret = health.key(root)
         server.pulse = health.Pulse()
         server.store = Ledger(root / "practice.sqlite")
+        maintenance.Monitor(root, server.store, cfg)
         server.store.recover()
         with server.store.tx() as db:
             event(db, "SERVER_START", "HTTPS · " + access.address)
@@ -537,8 +561,15 @@ class Runtime:
 
     def tick(self):
         old = self.server
-        old.store.reconcile_emergency()
-        if not old.worker.is_alive():
+        monitor = old.store.monitor
+        monitor.tick()
+        if monitor.tripped.is_set():
+            old.done.set()
+            old.wake.set()
+            old.pulse.beat("engine", "STORAGE_BLOCKED")
+        else:
+            old.store.reconcile_emergency()
+        if not monitor.tripped.is_set() and not old.worker.is_alive():
             health.log(old.root, "ENGINE_EXIT")
             raise RuntimeError("Motor interrompido")
         if time.monotonic() < self.retry:
@@ -608,9 +639,13 @@ class Runtime:
             s.worker.join(timeout)
         if s.worker.is_alive():
             raise TimeoutError("Motor não encerrou")
-        with s.store.tx() as db:
-            event(db, "SERVER_EXIT", reason)
-        s.lock_file.close()
+        try:
+            if not s.store.monitor.tripped.is_set():
+                with s.store.tx() as db:
+                    event(db, "SERVER_EXIT", reason)
+        finally:
+            s.store.monitor.finish()
+            s.lock_file.close()
 
 
 def serve():

@@ -625,7 +625,15 @@ class Engine:
                 delay = self.cycle()
                 delay = max(0.5, delay - (time.monotonic() - t0))
             except Exception as e:
-                self.store.stop_admissions("Falha do motor · " + reason(e), "FAIL_SAFE")
+                state = self.store.stop_admissions(
+                    "Falha do motor · " + reason(e), "FAIL_SAFE"
+                )
+                # The latch is already active. Give a concurrent writer a short
+                # chance to finish before this failed engine leaves the worker.
+                for _ in range(10):
+                    if state["recorded"] or done.wait(0.02):
+                        break
+                    state = self.store.reconcile_emergency()
                 return
             wake.wait(delay)
             wake.clear()

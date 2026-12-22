@@ -156,3 +156,20 @@ class LiveIPC(unittest.TestCase):
         th.join(2)
         self.assertEqual(errors, ["cancel"])
         self.assertEqual(self.b.stats["reaped"], 1)
+
+    @unittest.skipUnless(
+        hasattr(os, "kill") and sys.platform == "linux", "Linux controlled child"
+    )
+    def test_unresponsive_transport_reaped(self):
+        import signal
+
+        with self.open() as ws:
+            self.assertEqual(ws.recv(2), "ready")
+            os.kill(ws.process.pid, signal.SIGSTOP)
+            try:
+                with self.assertRaisesRegex(TransportError, "heartbeat"):
+                    ws.recv(8)
+            finally:
+                self.assertTrue(risk.command(self.store, "KILL")["blocked"])
+        self.assertEqual(ws.process.returncode, -signal.SIGKILL)
+        self.assertFalse(self.b.status()["children"])

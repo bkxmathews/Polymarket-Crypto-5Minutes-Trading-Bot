@@ -128,6 +128,10 @@ function draw(){
 $('logout').onclick=()=>send('LOGOUT')
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 let sequence=0, csrf, stopping=0
+function storageStatus(s){
+ const b=s?.backup
+ $('storage').textContent=s?.blocked?'C2 · Banco bloqueado ('+s.blocked+'). Preserve o perfil e mantenha a emergência.':b?'Backup · '+b.status+' · '+new Date(b.at*1000).toLocaleString():'Backup ainda sem confirmação neste processo'
+}
 function showEmergency(e){
  const el=$('emergency')
  el.hidden=!e?.blocked
@@ -143,6 +147,7 @@ async function emergencyState(){
  if(r.status===401)location.replace('/')
  if(!r.ok)throw Error('Sem confirmação de emergência')
  const j=await r.json()
+ storageStatus(j.storage)
  csrf=j.csrf
  return j.emergency
 }
@@ -173,6 +178,7 @@ async function refresh(){
  if(!r.ok)throw Error()
  const next=await r.json()
  if(n!==sequence)return
+ storageStatus(next.storage)
  data=next
  csrf=data.csrf
  showEmergency(data.emergency)

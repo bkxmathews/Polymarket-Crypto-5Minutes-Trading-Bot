@@ -61,7 +61,11 @@ async def run(cfg):
         expected = 1
         while line := await rx.readline():
             generation, n, data = json.loads(line)
-            if generation != cfg["generation"] or n != expected or type(data) != str:
+            if (
+                generation != cfg["generation"]
+                or n != expected
+                or type(data) is not str
+            ):
                 raise ValueError("invalid command")
             expected += 1
             if data != "PING":

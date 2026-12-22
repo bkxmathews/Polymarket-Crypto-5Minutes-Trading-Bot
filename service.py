@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 BASE = Path(__file__).resolve().parent
 sys.path.append(str(BASE))
-from practice import health  # noqa: E402 - isolated interpreter path above
+from practice import health, maintenance  # noqa: E402 - isolated interpreter path above
 from practice.access import Access, provision, repair_tls  # noqa: E402
 
 ROOT = Path.home() / ".poly-practice"
@@ -104,6 +104,38 @@ def monitor(child, probe, stopping):
     return False
 
 
+def adopt_helpers():
+    """Linux containers may lack a reaping PID 1. Android has its own init."""
+    if (
+        sys.platform != "linux"
+        or hasattr(sys, "getandroidapilevel")
+        or "ANDROID_ROOT" in os.environ
+    ):
+        return False
+    try:
+        import ctypes
+
+        return ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
+    except (ImportError, OSError, AttributeError):
+        return False
+
+
+def drain_helpers():
+    # Called only after waiting on our sole worker, never race Popen.wait.
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid:
+            log(f"HELPER_REAP pid={pid}")
+        elif time.monotonic() >= deadline:
+            raise RuntimeError("Auxiliar não encerrou. Reinício bloqueado")
+        else:
+            time.sleep(0.05)
+
+
 def supervise():
     guard = lock(LOCK)
     if not guard:
@@ -112,6 +144,7 @@ def supervise():
     guard.write(str(os.getpid()))
     guard.flush()
 
+    adopted = adopt_helpers()
     stopping_signal = None
 
     def stop(signum, frame):
@@ -129,6 +162,9 @@ def supervise():
     offline = False
     log("SUPERVISOR_START")
     while not stopping():
+        if maintenance.blocked(ROOT):
+            log("STORAGE_BLOCK · manutenção ou quarentena")
+            break
         if busy(ROOT / "worker.lock"):
             log("WORKER_PRESENT · aguardando liberação do banco")
             time.sleep(2)
@@ -152,6 +188,8 @@ def supervise():
             restart = True
         finally:
             terminate(child)
+            if adopted:
+                drain_helpers()
         if (child.returncode == 0 and not restart) or stopping():
             reason = "VOLUNTARY_STOP" if STOP.exists() else "PROCESS_EXIT"
             log(f"{reason} code={child.returncode} signal={stopping_signal}")
@@ -239,6 +277,8 @@ def main(args):
         )
         return
     if action == "status":
+        if maintenance.blocked(ROOT):
+            print("C2 · manutenção ou quarentena. Não iniciar.")
         print("Supervisor", busy(LOCK), "· processo", busy(ROOT / "worker.lock"))
         if (ROOT / "access.json").exists():
             try:
@@ -249,6 +289,8 @@ def main(args):
                 elif busy(ROOT / "worker.lock"):
                     report = health.Probe(ROOT, access, 8501).check()
                     print(
+                        "Armazenamento",
+                        report.get("storage"),
                         "HTTPS confirmado",
                         report["ms"],
                         "ms · PID",
@@ -287,6 +329,8 @@ def main(args):
         print("Serviço parado")
         return
     if action in ("start", "boot"):
+        if maintenance.blocked(ROOT):
+            raise SystemExit("C2 · manutenção ou quarentena")
         if action == "boot" and STOP.exists():
             return
         access = Access(ROOT)

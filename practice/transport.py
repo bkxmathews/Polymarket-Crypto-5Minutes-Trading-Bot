@@ -106,10 +106,10 @@ class Channel:
         if (
             self.cancel.is_set()
             or (gen, source) != (self.generation, self.origin)
-            or type(n) != int
+            or type(n) is not int
             or n != self.seq + 1
             or not isinstance(value, str)
-            or not all(type(x) == float and math.isfinite(x) for x in [wall, mono])
+            or not all(type(x) is float and math.isfinite(x) for x in [wall, mono])
             or not 0 <= now - mono <= 2
             or abs(time.time() - wall - (now - mono)) > 1
             or mono < self.last
@@ -174,7 +174,19 @@ class Broker:
     @contextmanager
     def __call__(self, url, **opts):
         with self.lock:
-            if self.closed or url in self.sessions or len(self.sessions) >= 3:
+
+            def routes(endpoint):
+                return (
+                    set(endpoint.split("streams=")[-1].split("/"))
+                    if "streams=" in endpoint
+                    else {endpoint}
+                )
+
+            if (
+                self.closed
+                or len(self.sessions) >= 3
+                or any(routes(url) & routes(x) for x in self.sessions)
+            ):
                 raise TransportError("busy")
             ch = Channel(self, url, opts)
             self.sessions[url] = ch
