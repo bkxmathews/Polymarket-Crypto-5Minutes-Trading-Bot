@@ -246,6 +246,9 @@ class Policy(unittest.TestCase):
                 home / "practice",
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
+            from tests.android_compat import omit_link
+
+            omit_link(home)
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]

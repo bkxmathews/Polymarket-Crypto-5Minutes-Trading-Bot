@@ -1,0 +1,57 @@
+Baseline 2dcfd53 | sem os.link | resumo
+     14 AttributeError: module 'os' has no attribute 'link'. Did you mean: 'unlink'?
+      1 ERROR: test_closed_port_live_run_and_wifi_return (tests.test_resilience.Live.test_closed_port_live_run_and_wifi_return)
+      1 ERROR: test_engine_failure_differs_from_command (tests.test_server.Security.test_engine_failure_differs_from_command)
+      1 ERROR: test_expiry_and_restart (tests.test_server.Security.test_expiry_and_restart)
+      1 ERROR: test_lab_and_market_progress (tests.test_resilience.Live.test_lab_and_market_progress)
+      1 ERROR: test_lock_server_and_cross_origin (tests.test_integrated.Integration.test_lock_server_and_cross_origin)
+      1 ERROR: test_only_tls (tests.test_server.Security.test_only_tls)
+      1 ERROR: test_outage_not_an_engine_stall (tests.test_resilience.Live.test_outage_not_an_engine_stall)
+      1 ERROR: test_pending_fill_and_kill (tests.test_resilience.Live.test_pending_fill_and_kill)
+      1 ERROR: test_private_probe (tests.test_resilience.Live.test_private_probe)
+      1 ERROR: test_rate_persists (tests.test_server.Security.test_rate_persists)
+      1 ERROR: test_real_child_restarts (tests.test_server.Supervisor.test_real_child_restarts)
+      1 ERROR: test_routes (tests.test_server.Security.test_routes)
+      1 ERROR: test_saturation_slow_tls_and_drain (tests.test_resilience.Live.test_saturation_slow_tls_and_drain)
+      1 ERROR: test_tls_handshake_deadline (tests.test_resilience.Live.test_tls_handshake_deadline)
+      1 FAIL: test_live_supervisor_hung_http_then_engine (tests.test_resilience.Policy.test_live_supervisor_hung_http_then_engine)
+      1 FAILED (failures=1, errors=14)
+      1 Ran 75 tests in 24.458s
+      1 subprocess.CalledProcessError: Command '['/usr/bin/python3', '-I', '-S', 'service.py', 'boot']' returned non-zero exit status 1.
+
+boot
+test_real_child_restarts (tests.test_server.Supervisor.test_real_child_restarts) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 7.745s
+
+OK
+
+watch
+test_live_supervisor_hung_http_then_engine (tests.test_resilience.Policy.test_live_supervisor_hung_http_then_engine) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 17.575s
+
+OK
+
+standard
+.....................Use python -I -S run.py sem argumentos
+.............................................................
+----------------------------------------------------------------------
+Ran 82 tests in 38.074s
+
+OK
+
+sim
+.....................Use python -I -S run.py sem argumentos
+.............................................................
+----------------------------------------------------------------------
+Ran 82 tests in 38.401s
+
+OK
+
+full
+..................................................................... [ 64%]
+......................................                                   [100%]
+107 passed, 3 subtests passed in 64.84s (0:01:04)

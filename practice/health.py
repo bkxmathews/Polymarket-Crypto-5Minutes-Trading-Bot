@@ -7,6 +7,7 @@ import os
 import secrets
 import socket
 import ssl
+import stat
 import threading
 import time
 from collections import deque
@@ -47,25 +48,74 @@ def local_ip(address):
     return True
 
 
-def key(root):
-    # Independent random key with no authority over user sessions or commands.
-    path = root / "health.key"
-    if not path.exists():
-        tmp = root / ("health-" + secrets.token_hex(8))
-        with os.fdopen(
-            os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb"
-        ) as out:
-            out.write(secrets.token_bytes(32))
-        try:
-            os.link(tmp, path)  # publish once even if status races first startup
-        except FileExistsError:
-            pass
-        finally:
-            tmp.unlink()
-    value = path.read_bytes()
+def _private_file(path, flags):
+    # The profile lives in Termux private storage. Reject links and special files.
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Arquivo de diagnóstico inseguro")
+        if stat.S_IMODE(info.st_mode) != 0o600:
+            os.chmod(path, 0o600)
+            if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+                raise PermissionError("Permissão privada indisponível")
+        return os.fdopen(fd, "rb" if flags == os.O_RDONLY else "wb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _read_key(path):
+    with _private_file(path, os.O_RDONLY) as src:
+        value = src.read(33)
     if len(value) != 32:
         raise ValueError("Chave de diagnóstico inválida")
     return value
+
+
+def key(root):
+    """All probe readers and writers serialize on one permanent lock inode."""
+    import fcntl
+
+    path = root / "health.key"
+    tmp = root / ".health.key.tmp"
+    with _private_file(root / "health.key.lock", os.O_WRONLY | os.O_CREAT) as guard:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Chave de diagnóstico ocupada")
+                time.sleep(0.025)
+
+        # Only this lock holder may own the staging file. A killed writer
+        # cannot have handed an unpublished key to a caller.
+        tmp.unlink(missing_ok=True)
+        try:
+            return _read_key(path)
+        except FileNotFoundError:
+            pass
+
+        try:
+            with _private_file(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL) as out:
+                out.write(secrets.token_bytes(32))
+                out.flush()
+                os.fsync(out.fileno())
+            # Preserve even a key imported during staging. Invalid keys fail closed.
+            try:
+                return _read_key(path)
+            except FileNotFoundError:
+                os.replace(tmp, path)
+            directory = os.open(root, os.O_RDONLY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+            return _read_key(path)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 def signed(secret):

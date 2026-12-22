@@ -360,6 +360,9 @@ class Supervisor(unittest.TestCase):
             for name in ("run.py", "server.sh", "service.py"):
                 shutil.copy(base / name, work / name)
             shutil.copytree(base / "practice", work / "practice")
+            from tests.android_compat import omit_link
+
+            omit_link(work)
             import socket
 
             with socket.socket() as sock:
@@ -423,6 +426,14 @@ class Supervisor(unittest.TestCase):
                 )
                 cli("boot")
                 wait_ready(401)
+                from concurrent.futures import ThreadPoolExecutor
+
+                key_path = root / "health.key"
+                key_inode = key_path.stat().st_ino
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    for result in pool.map(cli, ["status"] * 3):
+                        self.assertIn(b"HTTPS confirmado", result.stdout)
+                self.assertEqual(key_path.stat().st_ino, key_inode)
                 self.assertNotEqual(cli("repair-tls", False).returncode, 0)
                 with patch.object(
                     b,

@@ -1,5 +1,39 @@
 # Validação integrada V2
 
+## Fase 4.1.1 • Publicação da chave no Termux
+
+[Resultados registrados](validation/phase411.txt) · [Atualização do servidor](ANDROID_INSTALL.md)
+
+Na Cloud Linux x86_64, uma cópia descartável de 2dcfd53 com os.link removido durante a importação de practice.health reproduziu os 14 erros e uma falha em 75 testes. A injeção também atingiu processos isolados. Treze erros vieram da chamada indisponível, outro foi o boot que terminou com código 1. O supervisor também encerrou em Probe antes de criar o worker. A espera por LISTENER_RECOVERED expirou sem sequer começar o ensaio de recuperação. Após a correção não apareceu falha independente nos dois testes, executados separadamente e dentro das suítes. Os limites operacionais do watchdog permanecem intactos.
+
+### Protocolo e compatibilidade
+
+Todos os chamadores de health.key usam flock exclusivo no mesmo health.key.lock permanente, com limite de 5 s. O descritor fecha ao sair ou com a morte do processo. Nenhuma rotina remove a trava. O arquivo publicado tem 32 bytes e modo 0600. O leitor rejeita links, arquivos especiais e tamanhos inválidos. Permissões excessivas são corrigidas sem trocar os bytes. Só a ausência da chave autoriza criar uma nova.
+
+Sob a trava, a rotina descarta apenas o temporário reservado .health.key.tmp abandonado. Escreve em arquivo exclusivo no mesmo diretório, sincroniza os dados, verifica novamente o destino, publica por os.replace e sincroniza o diretório. Uma queda antes da publicação deixa no máximo o temporário. Após a troca, os próximos leitores usam a chave já publicada. A garantia de exclusão depende de todos os escritores usarem a trava e do armazenamento privado local. Não manipule o perfil durante a execução.
+
+A revisão das chamadas nativas da Fase 4.1 em health, web, engine, lab, service e testes não encontrou outra dependência obrigatória de hard links. Foram revisados sinais, espera e encerramento de filhos, flock, relógios, sockets, TLS e operações de arquivo. O instalador valida sinais, SO_ACCEPTCONN, SHUT_RDWR e VERIFY_X509_STRICT e exercita o protocolo real em perfil temporário. os.symlink é opcional para montar um teste de recusa de link simbólico. O código de produção não depende dele. Não há alteração de banco, certificados, sessões, modelos ou parâmetros financeiros. A compatibilidade da compilação Android concreta depende do reteste no aparelho.
+
+### Execuções finais
+
+|Ensaio Cloud|Resultado|
+|---|---|
+|Boot, queda, retorno e emergência isolados sem os.link nos filhos|1 passou em 7,745 s|
+|HTTPS bloqueado seguido de motor travado, isolado sem os.link nos filhos|1 passou em 17,575 s|
+|Suíte leve CPython 3.13.5, OpenSSL 3.5.7|82 passaram em 38,074 s|
+|Mesma suíte sem os.link também no processo principal|82 passaram em 38,401 s|
+|venv/bin/python -W always::ResourceWarning -m pytest -q, CPython 3.12.14, OpenSSL 3.5.8|107 testes e 3 subtestes passaram em 64,84 s|
+
+As execuções se sobrepõem. Não houve ResourceWarning nos resultados finais. Uma primeira chamada paralela das duas suítes leves partiu do diretório pai e não importou tests. As duas foram executadas novamente na raiz do repositório. Os testes de supervisor usam cópias locais do pacote com a remoção de os.link antes do carregamento de health, inclusive em filhos -I -S. A suíte final verifica também três status simultâneos. Os sete novos testes cobrem seis processos concorrentes, 30 consultas em threads, interrupções reais por os._exit de ambos os lados da troca atômica, permissões, recusa de arquivos inválidos e falha de fsync.
+
+Para repetir na Cloud a simulação com a função ausente no processo principal, execute na raiz com um Python que possua os.link.
+
+```sh
+python -W always::ResourceWarning -c 'import os,unittest; del os.link; unittest.main(module=None)' tests.test_market tests.test_ledger tests.test_integrated tests.test_phase3 tests.test_server tests.test_phase4 tests.test_resilience tests.test_android_key
+```
+
+Android ARM64, Python 3.14.11 e OpenSSL 4.1.1 são o ambiente informado do incidente. Não houve validação física desta correção.
+
 ## Fase 4.1 • Resiliência operacional
 
 [Diagnóstico, tempos e limites](PHASE41.md). Ensaios em Linux x86_64 na Cloud, com perfis temporários e sem uso de fundos. Nenhum teste desta fase foi realizado nos celulares.
