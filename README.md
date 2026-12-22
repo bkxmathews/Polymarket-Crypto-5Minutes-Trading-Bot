@@ -1,5 +1,7 @@
 # Intervalo 5m • Polymarket em prática
 
+**[C2 · Proteção do SQLite e isolamento dos WebSockets](PHASE630.md)** · [Procedimento de reintegração no Termux](C2_TERMUX.md) · [Emergência C1](PHASE631.md). Se você está recuperando o perfil danificado da 6.2, mantenha o serviço parado. Siga somente o procedimento C2 para esse incidente. Não execute setup, restauradores ou instruções de atualização das versões anteriores. A validação no aparelho está pendente.
+
 **[Fase 6.2 · Ingestão integrada, auditoria e treinamento](PHASE62.md)** · [Atualizar e medir no Termux](PHASE62.md#termux). A validação física desta revisão está pendente.
 
 **[Fase 6.1 · Correção de ingestão no Termux](PHASE61.md)** · Atualize antes de usar os especialistas. Confira o backup, os testes e os três ensaios de rede no relatório.
@@ -18,7 +20,7 @@ Simulador local para mercados de cinco minutos de BTC, ETH, SOL, XRP, DOGE, HYPE
 
 **[Instalar pelo celular Android](ANDROID_INSTALL.md)** · [Guia de uso](USER_GUIDE.md) · [Status](DEVELOPMENT_STATUS.md)
 
-Em uma cópia da branch bot-v2-development, com Python 3.10 ou posterior:
+Em uma cópia da branch bot-v2-development, com Python 3.11 ou posterior para os backups C2 (hashlib.file_digest):
 
 ```sh
 bash install.sh
