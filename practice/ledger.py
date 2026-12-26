@@ -4,14 +4,16 @@ import json
 import threading
 from collections import deque
 import sqlite3
+import sys
+from pathlib import Path
 import time
 import uuid
-from contextlib import contextmanager, closing
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from decimal import Decimal as D, ROUND_CEILING
 from .market import Market, require
 
-from . import migration, emergency
+from . import migration, emergency, forensic, transactions
 
 UNIT = 10**6
 OPEN = ("RESERVED", "ACK", "UNKNOWN")
@@ -125,13 +127,15 @@ class Connection(sqlite3.Connection):
 
 
 class Ledger:
-    def __init__(self, path):
+    def __init__(self, path, *, audit=None):
         self.path = path
+        self.audit = audit or forensic.Recorder(Path(path).parent)
+        self.writers = transactions.Writers()
         self.monitor = None
         self.gate = emergency.shared(path)
         self.timing_lock = threading.Lock()
         self.write_ms = deque(maxlen=256)
-        with closing(self.connect()) as db:
+        with self._setup() as db:
             db.execute("pragma journal_mode=WAL")
             from . import experts
 
@@ -147,6 +151,28 @@ class Ledger:
             self.gate.bootstrap(db)
         self.reconcile_emergency()
 
+    @contextmanager
+    def _setup(self):
+        db = self.connect()
+        try:
+            yield db
+        except BaseException:
+            self._close_failed_setup(db)
+            raise
+        else:
+            db.close()
+
+    def _close_failed_setup(self, db):
+        try:
+            db.close()
+        except BaseException as secondary:
+            # Do not overwrite a pre-existing emergency on failed bootstrap.
+            if self.monitor:
+                self.gate.trip("Falha SQLite · close", "FAIL_SAFE")
+            self.audit.emit(
+                "cleanup_error", error=secondary, critical=True, phase="connect_close"
+            )
+
     def connect(self, timeout=5):
         db = sqlite3.connect(
             self.path.resolve().as_uri() + "?mode=rw" if self.monitor else self.path,
@@ -160,49 +186,16 @@ class Ledger:
             db.row_factory = sqlite3.Row
             db.execute("pragma foreign_keys=on")
         except BaseException:
-            db.close()
+            self._close_failed_setup(db)
             raise
         return db
 
-    @contextmanager
     def tx(self, write=True, *, timeout=5):
-        if not self.monitor:
-            with self.transaction(write, timeout) as db:
-                yield db
-            return
-        from . import maintenance
+        site = forensic.site(sys._getframe(1))
+        return transactions.Transaction(self, write, timeout, site).run()
 
-        self.monitor.guard()
-        try:
-            with self.transaction(write, timeout) as db:
-                yield db
-                self.monitor.guard()
-        except sqlite3.Error as e:
-            status = maintenance.st.classify(e)
-            if status in maintenance.FATAL:
-                self.monitor.trip(
-                    status + "_" + getattr(e, "sqlite_errorname", "UNKNOWN")
-                )
-            raise
-
-    @contextmanager
     def transaction(self, write, timeout):
-        with closing(self.connect(timeout)) as db:
-            start = time.monotonic()
-            db.execute("begin immediate" if write else "begin")
-            acquired = time.monotonic()
-            yield db
-            if db.admission:
-                self.gate.admit(*db.admission)
-            db.commit()
-            if write:
-                with self.timing_lock:
-                    self.write_ms.append(
-                        (
-                            (acquired - start) * 1000,
-                            (time.monotonic() - acquired) * 1000,
-                        )
-                    )
+        return self.tx(write, timeout=timeout)
 
     def reconcile_emergency(self):
         """Try once, never queue behind the accounting writer. Retry on later ticks."""
@@ -245,12 +238,22 @@ class Ledger:
             with self.gate.mutex:
                 if self.gate.pending is record:
                     self.gate.logged = True
+            self.audit.emit("emergency_recorded", incident=forensic.tag(record["id"]))
         except (sqlite3.Error, OSError):
             pass  # No acknowledgement on failed BEGIN, writes or commit.
         return self.gate.status()
 
     def stop_admissions(self, origin, kind="KILL"):
         elapsed = self.gate.trip(origin, kind)
+        state = self.gate.status()
+        self.audit.emit(
+            "emergency",
+            incident=forensic.tag(state["incident"]),
+            blocked=state["blocked"],
+            persisted=state["persisted"],
+            activation_ms=elapsed,
+            fail_safe=kind == "FAIL_SAFE",
+        )
         return dict(self.reconcile_emergency(), activation_ms=elapsed)
 
     def timings(self):

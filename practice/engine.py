@@ -1,12 +1,13 @@
 import json
 from contextlib import nullcontext
 import time
+from time import monotonic_ns
 import uuid
 from datetime import datetime
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from .market import MAX_AGE, GAMMA, contract, book, get, array, number, require
-from . import adaptive, charts
+from . import adaptive, charts, forensic, transactions
 from .strategy import analyze, audit
 from .ledger import event, decode
 from . import quant, underlying, exits
@@ -103,6 +104,8 @@ class Engine:
         self.session = uuid.uuid4().hex
         self.history = {}
         self.background = False
+        self.iteration = 0
+        self.stopping = None
         self.workers = self.books = None
         self.next_settle = {}
         self.next_label = {}
@@ -424,7 +427,7 @@ class Engine:
                     log.update(decision=data["reason"])
             elif mode != "RUN":
                 data["reason"] = mode + " · " + data["reason"]
-        except sqlite3.DatabaseError:
+        except sqlite3.Error:
             raise
         except Exception as e:
             if getattr(e, "code", None) == 404 or str(e) == "Mercado fechado":
@@ -456,13 +459,16 @@ class Engine:
                 )
                 if self.pulse:
                     self.pulse.beat("lab:" + a, "COMPLETED")
+            except sqlite3.Error:
+                raise  # an unresolved storage failure is not a strategy veto
             except Exception as exc:
+                self.store.audit.emit("veto", error=exc, phase="LAB_VETO")
                 if self.pulse:
                     self.pulse.beat(
                         "lab:" + a, "VETO" if isinstance(exc, ValueError) else "ERROR"
                     )
                 with self.store.tx() as db:
-                    event(db, "LAB_VETO", a + " " + reason(exc))
+                    event(db, "LAB_VETO", a + " " + forensic.error_type(exc))
 
             try:
                 self.lab.challenge(
@@ -479,15 +485,18 @@ class Engine:
                     not needs_confirmation or bool(data.get("confirmed")),
                     clock,
                 )
+            except sqlite3.Error:
+                raise
             except Exception as exc:
+                self.store.audit.emit("veto", error=exc, phase="F6_VETO")
                 with self.store.tx() as db:
-                    event(db, "F6_VETO", a + " " + type(exc).__name__)
+                    event(db, "F6_VETO", a + " " + forensic.error_type(exc))
 
     def resolve(self, oid):
         try:
             if settle(self.store, oid, time.time()):
                 self.next_settle.pop(oid, None)
-        except sqlite3.DatabaseError:
+        except sqlite3.Error:
             raise
         except Exception as e:
             with self.store.tx() as db:
@@ -524,12 +533,39 @@ class Engine:
                             (m.cid, side, observed, "CLOB.closed.tokens.winner"),
                         )
                     self.next_label.pop(m.cid, None)
-        except sqlite3.DatabaseError:
+        except sqlite3.Error:
             raise
         except Exception:
             pass  # retry after cooldown
         with self.store.tx() as db:
             event(db, "SHADOW_RESULT", json.dumps(trace))
+
+    def _task(self, cycle, index, submitted, fn, args):
+        started = monotonic_ns()
+        token = forensic.TASK.set((cycle, index, "worker", self.stopping))
+        try:
+            return fn(*args)
+        except transactions.Cancelled:
+            raise
+        except Exception as exc:
+            # Capture on the producer, even if a previous Future is still busy.
+            observed = forensic.observation(self.store.audit)
+            if self.background:
+                self.store.gate.trip(
+                    "Falha do motor · " + forensic.error_type(exc), "FAIL_SAFE"
+                )
+            self.store.audit.emit(
+                "task_error",
+                error=exc,
+                critical=True,
+                incident=forensic.tag(self.store.gate.status()["incident"]),
+                submitted_ns=submitted,
+                started_ns=started,
+                **observed,
+            )
+            raise
+        finally:
+            forensic.TASK.reset(token)
 
     def cycle(self):
         self.store.gate.inspect()
@@ -537,6 +573,9 @@ class Engine:
         now = time.time()
         with self.store.tx(False) as db:
             mode, c, epoch = control(db)
+            self.store.audit.last_mode = (
+                mode if mode in ("PAUSE", "RUN", "STOP", "KILL") else "unknown"
+            )
             due = [
                 r[0]
                 for r in db.execute(
@@ -568,23 +607,51 @@ class Engine:
             nullcontext(self.workers) if self.workers else ThreadPoolExecutor(6)
         ) as pool:
             tasks = []
+
+            def submit(fn, *args):
+                tasks.append(
+                    pool.submit(
+                        self._task,
+                        self.iteration,
+                        len(tasks) + 1,
+                        monotonic_ns(),
+                        fn,
+                        args,
+                    )
+                )
+
             for oid in due[:8]:
                 self.next_settle[oid] = now + 30
-                tasks.append(pool.submit(self.resolve, oid))
+                submit(self.resolve, oid)
             if mode in ("RUN", "PAUSE"):
                 for a in c["assets"]:
-                    tasks.append(pool.submit(self.scan, a, mode, c, epoch))
+                    submit(self.scan, a, mode, c, epoch)
                 for m in labels:
                     self.next_label[m.cid] = now + 60
-                    tasks.append(pool.submit(self.label, m))
+                    submit(self.label, m)
                 for a in c["assets"]:
                     if self.next_reference.get(a, 0) <= now:
                         self.next_reference[a] = now + 30
-                        tasks.append(
-                            pool.submit(self.observe, a, int(now // 300) * 300)
-                        )
+                        submit(self.observe, a, int(now // 300) * 300)
+            cancelled = False
             for task in tasks:
-                task.result()
+                try:
+                    task.result()
+                except transactions.Cancelled:
+                    # Don't let a cancelled waiter hide a producer's real fault.
+                    cancelled = True
+                except Exception as exc:
+                    self.store.audit.emit(
+                        "future_error",
+                        error=exc,
+                        submitted=len(tasks),
+                        running=sum(f.running() for f in tasks),
+                        finished=sum(f.done() for f in tasks),
+                        cancelled=sum(f.cancelled() for f in tasks),
+                    )
+                    raise
+            if cancelled:
+                raise transactions.Cancelled()
         with self.store.tx() as db:
             # Retain financial history and signal evidence, bound periodic telemetry.
             from .paper import sweep
@@ -625,22 +692,78 @@ class Engine:
             self.lab.stop_refresh()
             self.shutdown_step = "done"
 
+    def _transports(self):
+        # Copy the small registry without entering any socket or broker lock.
+        # Never include a URL, IPC data or an authentication capability.
+        try:
+            channels = getattr(self.lab.connect, "sessions", {}).copy()
+            return [
+                dict(pid=c.process.pid, rc=c.process.returncode)
+                for c in channels.values()
+            ]
+        except Exception:
+            return None
+
     def _loop(self, wake, done):
+        self.stopping = done
         while not done.is_set():
+            self.iteration += 1
+            token = forensic.TASK.set((self.iteration, 0, "engine", done))
             try:
                 t0 = time.monotonic()
                 delay = self.cycle()
                 delay = max(0.5, delay - (time.monotonic() - t0))
             except Exception as e:
-                state = self.store.stop_admissions(
-                    "Falha do motor · " + reason(e), "FAIL_SAFE"
+                if isinstance(e, transactions.Cancelled) and (
+                    done.is_set() or self.store.gate.status()["blocked"]
+                ):
+                    if done.wait(0.25):
+                        return
+                    continue
+                observed = forensic.observation(self.store.audit)
+                origin = "Falha do motor · " + forensic.error_type(e)
+                try:
+                    state = self.store.stop_admissions(origin, "FAIL_SAFE")
+                except Exception as secondary:
+                    # Keep the original error even on a reconciliation failure.
+                    self.store.gate.trip(origin, "FAIL_SAFE")
+                    state = self.store.gate.status()
+                    self.store.audit.emit(
+                        "reconcile_error", error=secondary, critical=True
+                    )
+                incident = forensic.tag(state["incident"])
+                self.store.audit.emit(
+                    "engine_error",
+                    error=e,
+                    critical=True,
+                    incident=incident,
+                    transports=self._transports(),
+                    **observed,
+                    blocked=state["blocked"],
+                    persisted=state["persisted"],
                 )
-                # The latch is already active. Give a concurrent writer a short
-                # chance to finish before this failed engine leaves the worker.
-                for _ in range(10):
-                    if state["recorded"] or done.wait(0.02):
-                        break
-                    state = self.store.reconcile_emergency()
+                try:
+                    attempts = 1
+                    while (
+                        attempts <= 10 and not state["recorded"] and not done.wait(0.02)
+                    ):
+                        state = self.store.reconcile_emergency()
+                        attempts += 1
+                    self.store.audit.emit(
+                        "reconcile",
+                        incident=incident,
+                        recorded=state["recorded"],
+                        attempts=attempts,
+                    )
+                except Exception as secondary:
+                    self.store.audit.emit(
+                        "reconcile_error",
+                        error=secondary,
+                        critical=True,
+                        incident=incident,
+                    )
                 return
+            finally:
+                forensic.TASK.reset(token)
             wake.wait(delay)
             wake.clear()

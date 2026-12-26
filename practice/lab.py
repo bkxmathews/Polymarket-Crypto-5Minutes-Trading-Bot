@@ -5,7 +5,17 @@ from decimal import Decimal as D
 import threading
 import time
 
-from . import feeds, adaptive, paper, capital, learning, charts, stream, underlying
+from . import (
+    forensic,
+    feeds,
+    adaptive,
+    paper,
+    capital,
+    learning,
+    charts,
+    stream,
+    underlying,
+)
 from .market import book, require
 from .risk import control
 from .strategy import audit
@@ -36,10 +46,12 @@ class Lab:
             if self.refresh_closing:
                 raise RuntimeError("Refresh encerrado")
             self.refresh_active += 1
+        token = forensic.TASK.set((None, None, "refresh", None))
         try:
             with self.store.tx(write) as db:
                 yield db
         finally:
+            forensic.TASK.reset(token)
             with self.refresh_idle:
                 self.refresh_active -= 1
                 self.refresh_idle.notify_all()

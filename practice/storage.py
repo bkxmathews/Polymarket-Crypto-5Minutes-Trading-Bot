@@ -13,7 +13,21 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing
+from contextlib import contextmanager
+
+if __name__ == "__main__":
+    sys.path.append(str(Path(__file__).resolve().parent.parent))
+    from practice import forensic
+else:
+    from . import forensic
+
+_child = None
+
+
+def _phase(phase, **fields):
+    if _child is not None:
+        _child.emit("storage", phase=phase, **fields)
+
 
 MIB = 1024**2
 DB = "practice.sqlite"
@@ -64,7 +78,7 @@ def policy(root):
 
 
 def classify(exc):
-    n = getattr(exc, "sqlite_errorcode", 0) & 255
+    n = (forensic.sqlcode(exc) or 0) & 255
     if n in (11, 26) or isinstance(exc, Damage):
         return "CORRUPT"
     if n in (5, 6) or isinstance(exc, BlockingIOError):
@@ -80,6 +94,37 @@ def classify(exc):
     if n in (8, 10, 14) or isinstance(exc, OSError):
         return "IO"
     return "ERROR"
+
+
+@contextmanager
+def _connection(db):
+    """Preserve damage evidence even if the driver's cleanup also fails."""
+    try:
+        yield db
+    except BaseException as first:
+        try:
+            db.close()
+        except Exception as secondary:
+            status = classify(first)
+            _phase("primary_error", error=first, critical=True, status=status)
+            _phase(
+                "cleanup_error",
+                error=secondary,
+                critical=True,
+                status=classify(secondary),
+            )
+            # An unconfirmed close is not evidence of mere contention. Keep
+            # the cause of a known fatal failure and never downgrade it.
+            if isinstance(first, Exception) and status not in (
+                "CORRUPT",
+                "UNSAFE",
+                "FULL",
+                "IO",
+            ):
+                raise Unsafe("unconfirmed helper close") from first
+        raise
+    else:
+        db.close()
 
 
 def digest(path):
@@ -155,9 +200,19 @@ def verify(db, level="full"):
 
 def inspect(path, level="full"):
     header(path)
-    with closing(read_db(path)) as db:
+    _phase(
+        "inspect_open",
+        level=level,
+        destination=path.parent.name.startswith(".pending-"),
+    )
+    with _connection(read_db(path)) as db:
         db.execute("begin")
-        return verify(db, level)
+        if _child is not None:
+            db.execute("select 1 from sqlite_schema limit 1").fetchall()
+            _phase("inspect_snapshot", level=level)
+        result = verify(db, level)
+    _phase("inspect_close", level=level)
+    return result
 
 
 def manifest(folder):
@@ -214,10 +269,12 @@ def snapshot(root, base, cfg):
         if size(wal) > cfg["wal_mib"] * MIB or (root / BLOCK).exists():
             raise Capacity()
 
-    with closing(read_db(path)) as db:
+    _phase("source_open", wal=size(wal), main=size(path))
+    with _connection(read_db(path)) as db:
         db.execute("begin")
         info = verify(db, "header")
         info["cut"] = time.time()
+        _phase("source_snapshot")
         info["counts"] = {
             t: db.execute("select count(*) from " + t).fetchone()[0] for t in TABLES
         }
@@ -232,20 +289,24 @@ def snapshot(root, base, cfg):
             raise Capacity()
         progress()
         copy.touch(mode=0o600, exist_ok=False)
-        with closing(sqlite3.connect(copy)) as dst:
+        with _connection(sqlite3.connect(copy)) as dst:
+            _phase("copy", expected=expected)
             db.backup(dst, pages=128, sleep=0.02, progress=progress)
             db.rollback()
+            _phase("source_released")
             if dst.execute("pragma journal_mode=delete").fetchone() != ("delete",):
                 raise Unsafe()
+    _phase("verify_copy")
     result = inspect(copy)
     if any(info[k] != v for k, v in result.items() if k != "schema"):
         raise Unsafe("snapshot")
-    with closing(read_db(copy)) as db:
+    with _connection(read_db(copy)) as db:
         if any(
             db.execute("select count(*) from " + k).fetchone()[0] != n
             for k, n in info["counts"].items()
         ):
             raise Unsafe()
+    _phase("hash")
     info.update(
         id=name,
         copy_schema=result["schema"],
@@ -257,9 +318,11 @@ def snapshot(root, base, cfg):
     private(temp / "manifest.json", info)
     progress()
     folder = base / name
+    _phase("publish")
     os.rename(temp, folder)
     sync(base)
     manifest(folder)
+    _phase("sealed")
     # Only generations with an intact seal count towards retention.
     good = []
     for old in sorted(base.iterdir(), reverse=True):
@@ -274,12 +337,13 @@ def snapshot(root, base, cfg):
         progress()
         shutil.rmtree(old)
     sync(base)
+    _phase("rotated")
     return dict(
         generation=name, bytes=info["bytes"], sha256=info["sha256"], cut=info["cut"]
     )
 
 
-def execute(root, kind, cfg):
+def _execute(root, kind, cfg):
     t = time.monotonic()
     try:
         if kind == "backup":
@@ -290,6 +354,7 @@ def execute(root, kind, cfg):
         status = "OK"
     except Exception as exc:
         status = classify(exc)
+        _phase("failure", error=exc, critical=True, status=status)
         result = {}
         if kind == "backup":
             # A bad destination doesn't prove the source is damaged.
@@ -299,6 +364,12 @@ def execute(root, kind, cfg):
                     "header" if status in ("BUSY", "CAPACITY", "TIMEOUT") else "full",
                 )
             except Exception as source:
+                _phase(
+                    "source_failure",
+                    error=source,
+                    critical=True,
+                    status=classify(source),
+                )
                 return dict(status=classify(source), source=True)
     return dict(
         result,
@@ -311,8 +382,23 @@ def execute(root, kind, cfg):
     )
 
 
-def launch(root, kind, cfg):
-    return subprocess.Popen(
+def execute(root, kind, cfg):
+    try:
+        result = _execute(root, kind, cfg)
+    except Exception as exc:
+        _phase("unhandled", error=exc, critical=True)
+        raise
+    _phase("finished", status=result["status"])
+    if _child and _child.failed:
+        result["diagnostic_failures"] = _child.failed
+    if _child and _child.fragments:
+        result["diagnostic_fragments"] = _child.fragments
+    return result
+
+
+def launch(root, kind, cfg, *, scope="manual"):
+    job = time.monotonic_ns()
+    proc = subprocess.Popen(
         [
             sys.executable,
             "-I",
@@ -323,12 +409,16 @@ def launch(root, kind, cfg):
             kind,
             json.dumps(cfg),
             str(os.getpid()),
+            scope,
+            str(job),
         ],
         close_fds=True,
         stdin=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
     )
+    proc.s2_job = dict(job=job, child=proc.pid, kind=kind, scope=scope)
+    return proc
 
 
 def collect(proc, timeout):
@@ -339,21 +429,23 @@ def collect(proc, timeout):
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate(timeout=1)
-        return dict(status="TIMEOUT")
+        return dict(status="TIMEOUT", timeout_origin="parent")
     except ValueError:
         pass
     return dict(status="ERROR")
 
 
-def check(root, kind, cfg):
-    return collect(launch(root, kind, cfg), cfg["timeout"])
+def check(root, kind, cfg, *, scope="manual"):
+    return collect(launch(root, kind, cfg, scope=scope), cfg["timeout"])
 
 
 if __name__ == "__main__":
     import threading
 
     os.umask(0o077)
-    _, folder, kind, raw, parent = sys.argv
+    _, folder, kind, raw, parent, scope, job = sys.argv
+    _child = forensic.Recorder(Path(folder), helper=True)
+    _child.aux = dict(job=int(job), child=os.getpid(), kind=kind, scope=scope)
 
     def watch():
         while True:
@@ -362,4 +454,5 @@ if __name__ == "__main__":
             time.sleep(0.5)
 
     threading.Thread(target=watch, daemon=True).start()
+    _phase("start")
     print(json.dumps(execute(Path(folder), kind, json.loads(raw))))

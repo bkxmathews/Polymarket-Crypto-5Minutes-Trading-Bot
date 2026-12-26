@@ -1,8 +1,10 @@
 """Single-user HTTPS dashboard, separate worker and emergency control."""
 
 import json
+import sqlite3
+import sys
 import socket
-from . import health, diagnostics, maintenance, shutdown
+from . import health, diagnostics, maintenance, shutdown, forensic
 from contextlib import nullcontext
 import secrets
 import signal
@@ -187,6 +189,7 @@ class Handler(BaseHTTPRequestHandler):
                 mode=mode,
                 generation=srv.generation,
                 storage=srv.store.monitor.report,
+                journal=srv.store.audit.stats(),
             )
             if (
                 self.path == "/health/ingestion"
@@ -208,6 +211,7 @@ class Handler(BaseHTTPRequestHandler):
                 dict(
                     emergency=self.server.store.gate.inspect(),
                     storage=self.server.store.monitor.report,
+                    journal=self.server.store.audit.stats(),
                     csrf=session[2],
                 )
             )
@@ -222,6 +226,7 @@ class Handler(BaseHTTPRequestHandler):
                 dict(
                     snapshot(self.server.store),
                     storage=self.server.store.monitor.report,
+                    journal=self.server.store.audit.stats(),
                     csrf=session[2],
                 )
             )
@@ -473,15 +478,19 @@ def start_server(root, port=8501):
     server.root = root
     server.access = access
     server.lock_file = lock
+    audit = forensic.Recorder(root)
     try:
         server.secret = health.key(root)
         server.pulse = health.Pulse()
-        server.store = Ledger(root / "practice.sqlite")
+        server.store = Ledger(root / "practice.sqlite", audit=audit)
         maintenance.Monitor(root, server.store, cfg)
         server.store.recover()
         with server.store.tx() as db:
             event(db, "SERVER_START", "HTTPS · " + access.address)
-    except BaseException:
+    except BaseException as exc:
+        audit.emit("startup_error", error=exc, critical=True)
+        audit.start()
+        audit.stop()
         server.server_close()
         lock.close()
         raise
@@ -523,6 +532,14 @@ class Runtime:
         self.delay = 1
         self.offline = False
         self.launch()
+        server.store.monitor.next_anchor = 0
+        server.store.audit.start()
+        server.store.audit.emit(
+            "runtime_start",
+            incident=forensic.tag(server.store.gate.status()["incident"]),
+            python=list(sys.version_info[:3]),
+            sqlite=sqlite3.sqlite_version,
+        )
 
     def launch(self):
         def listen(s):
@@ -577,6 +594,11 @@ class Runtime:
         else:
             old.store.reconcile_emergency()
         if not monitor.tripped.is_set() and not old.worker.is_alive():
+            old.store.audit.emit(
+                "engine_exit",
+                critical=True,
+                incident=forensic.tag(old.store.gate.status()["incident"]),
+            )
             health.log(old.root, "ENGINE_EXIT")
             raise RuntimeError("Motor interrompido")
         if time.monotonic() < self.retry:
@@ -638,6 +660,15 @@ class Runtime:
         health.log(old.root, "LISTENER_RECOVERED", f"generation={new.generation}")
 
     def close(self, reason, timeout=5, trace=None):
+        try:
+            return self._close(reason, timeout, trace)
+        except BaseException as exc:
+            audit = self.server.store.audit
+            audit.emit("shutdown_error", error=exc, critical=True)
+            audit.stop()
+            raise
+
+    def _close(self, reason, timeout, trace):
         s = self.server
         trace = trace or shutdown.Trace(self)
         monitor = s.store.monitor
@@ -664,6 +695,14 @@ class Runtime:
                 monitor.finish(trace)
         else:
             health.log(s.root, "STORAGE_EXIT", "BLOCKED")
+        audit = s.store.audit
+        audit.emit("runtime_stop", blocked=monitor.tripped.is_set())
+        stats = audit.stop()
+        if stats["failed"] or stats["dropped"] or stats["fragments"]:
+            try:
+                health.log(s.root, "S2_DEGRADED", json.dumps(stats))
+            except OSError:
+                pass
         with trace.stage("unlock"):
             s.lock_file.close()
         return not monitor.tripped.is_set()
@@ -700,6 +739,7 @@ def serve():
             time.sleep(0.25)
         reason = "Encerramento solicitado"
     except Exception as exc:
+        runtime.server.store.audit.emit("runtime_failure", error=exc, critical=True)
         health.log(root, "RUNTIME_FAILURE", health.error(exc))
         raise
     finally:
