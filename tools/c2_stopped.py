@@ -21,7 +21,7 @@ def require(ok):
         raise ValueError("Estado divergente. Mantenha o serviço parado.")
 
 
-def summary(root, expected=None):
+def summary(root, expected=None, *, fail_safe=False):
     with ExitStack() as locks:
         for name in ("supervisor.lock", "worker.lock", storage.DB + ".emergency.lock"):
             f = locks.enter_context((root / name).open("rb"))
@@ -48,7 +48,9 @@ def summary(root, expected=None):
             gate = emergency.shared(db)
             with gate.exclusive() as fd:
                 record = gate.read(fd)
-            require(record["kind"] == "KILL")
+            # An automatic C1 trip leaves mode KILL and marker FAIL_SAFE.
+            # Require an explicit assertion, never reinterpret CLEAR or reset.
+            require(record["kind"] == ("FAIL_SAFE" if fail_safe else "KILL"))
             result = {"marker": storage.digest(gate.path)}
             with closing(storage.read_db(db)) as c:
                 require(storage.verify(c)["mode"] == "KILL")
@@ -56,6 +58,11 @@ def summary(root, expected=None):
                     c.execute("select ticket from emergency_guard").fetchall()
                     == [(record["id"],)]
                 )
+                if fail_safe:
+                    require(
+                        c.execute("select last_stop from emergency_guard").fetchall()
+                        == [(record["id"],)]
+                    )
                 for table in TABLES:
                     h = hashlib.sha256()
                     count = 0
@@ -69,13 +76,19 @@ def summary(root, expected=None):
 if __name__ == "__main__":
     os.umask(0o077)
     root = Path.home() / ".poly-practice"
-    if len(sys.argv) == 4 and sys.argv[1] == "before":
-        result = summary(root, sys.argv[2])
-        with Path(sys.argv[3]).open("x") as out:
+    args = sys.argv[1:]
+    fail_safe = args[:1] == ["--expect-fail-safe"]
+    if fail_safe:
+        args = args[1:]
+    if len(args) == 3 and args[0] == "before":
+        result = summary(root, args[1], fail_safe=fail_safe)
+        with Path(args[2]).open("x") as out:
             json.dump(result, out)
-    elif len(sys.argv) == 3 and sys.argv[1] == "after":
-        result = summary(root)
-        require(result == json.loads(Path(sys.argv[2]).read_text()))
+    elif len(args) == 2 and args[0] == "after":
+        result = summary(root, fail_safe=fail_safe)
+        require(result == json.loads(Path(args[1]).read_text()))
     else:
-        raise SystemExit("before SHA256 new.json | after existing.json")
+        raise SystemExit(
+            "[--expect-fail-safe] before SHA256 new.json | after existing.json"
+        )
     print("KILL · integridade, FKs e vínculo OK", {k: result[k][0] for k in TABLES})
