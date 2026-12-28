@@ -110,6 +110,12 @@ def install(work):
         "        cfg = maintenance.before(root)",
         """
         _mark("locked")
+        if _case=="orphan_transport":
+            from practice.transport import Broker, Channel
+            ch=Channel(Broker(_home),"fixture",{"max_size":1})
+            _wait("unowned")
+            _mark("pre_registration",child=ch.process.pid)
+            _signal(_sig.SIGKILL)
         if _case=="budget":
             raise RuntimeError("injected")
         if _first() and _case in ("noprog","ip_after","ip_churn"):
@@ -251,7 +257,7 @@ def install(work):
         "practice/storage",
         "    def watch():",
         """
-    if ((_first() and _case in ("orphan","double_loss") and scope=="startup")
+    if ((_first() and _case in ("orphan","double_loss","orphan_native") and scope=="startup")
             or (_case=="orphan_periodic" and scope=="periodic")):
         _mark("pre_registration")
         (_home/"unowned").touch()
@@ -263,12 +269,15 @@ def install(work):
         "practice/storage",
         "        proc.s2_job = dict(job=job, child=proc.pid, kind=kind, scope=scope)",
         """
-        if ((_first() and _case in ("orphan","double_loss") and scope=="startup")
+        if ((_first() and _case in ("orphan","double_loss","orphan_native") and scope=="startup")
                 or (_case=="orphan_periodic" and scope=="periodic")):
             _wait("unowned")
             if _case=="double_loss":
                 (_home/"cut").touch()
                 _tm.sleep(.2)
+            _signal(_sig.SIGKILL)
+        if _first() and _case=="abrupt" and scope=="startup":
+            _tm.sleep(.05)
             _signal(_sig.SIGKILL)
         if _first() and _case=="register" and scope=="startup":
             _mark("register_failed",child=proc.pid)

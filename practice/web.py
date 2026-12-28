@@ -196,7 +196,8 @@ class Handler(BaseHTTPRequestHandler):
                 engine_alive=srv.worker.is_alive(),
                 storage_ok=storage_ok,
                 guard_ok=(
-                    not status["fault"]
+                    (status["blocked"] == (mode == "KILL"))
+                    and not status["fault"]
                     and not status["publishing"]
                     and (
                         not status["blocked"]

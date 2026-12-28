@@ -61,7 +61,9 @@ def busy(path):
     return False
 
 
-def terminate(child, timeout=shutdown.DRAIN + shutdown.MARGIN, notice=None):
+def terminate(
+    child, timeout=shutdown.DRAIN + shutdown.MARGIN, notice=None, publication=None
+):
     if child.poll() is not None:
         return
     child.terminate()
@@ -79,6 +81,13 @@ def terminate(child, timeout=shutdown.DRAIN + shutdown.MARGIN, notice=None):
             left = deadline - time.monotonic()
             if 0 < left <= shutdown.MAX_CHECK + shutdown.CLEANUP:
                 log(f"STOP_CHECK_WAIT pid={child.pid} left={left:.3f}")
+                if publication is not None:
+                    try:
+                        publication.publish(
+                            "EXIT_CHECK", child.pid, exit_us=int(deadline * 1e6)
+                        )
+                    except Exception as exc:
+                        publication.journal.note("STATE_FAILED", exc=exc)
                 try:
                     child.wait(left + shutdown.MARGIN)
                     return
@@ -259,7 +268,7 @@ def one_worker(probe, stopping, publication, circuit, adopted, timeout):
                         except subprocess.TimeoutExpired:
                             pass
                     journal.note("DRAINING", worker=child.pid, reason=why)
-                    terminate(child, notice=notice)
+                    terminate(child, notice=notice, publication=publication)
                 if wire and child.returncode == 0:
                     result = exit_proof(wire)
                 journal.note(
@@ -306,7 +315,7 @@ def one_worker(probe, stopping, publication, circuit, adopted, timeout):
     if why == "NETWORK" and not clean:
         why = "NETWORK_DRAIN_FAILURE"
     circuit.finish(why != "NETWORK", why)
-    if why != "NETWORK":
+    if why not in ("NETWORK", "QUARANTINE"):
         log(f"WATCH_RESTART reason={why} phase={phase}")
     return why, code, result
 
@@ -362,7 +371,11 @@ def manage(publication, stopping, signal_number, adopted):
             time.sleep(0.2)
             continue
         if wait is not None:
+            if readiness.now() >= wait:
+                publication.publish("IP_UNAVAILABLE")
+                return 1
             log("CONFIGURED_IP_RETURNED")
+            wait = None
         why, code, receipt = one_worker(
             probe, stopping, publication, circuit, adopted, timeout
         )
@@ -530,6 +543,8 @@ def launch(action, journal):
         + 3
     )
     with custody.serialize(ROOT):
+        if custody.held(ROOT / "s3.stopping.lock"):
+            raise SystemExit("Parada administrativa em andamento")
         if action == "boot" and STOP.exists():
             print("Inicialização desativada. Nenhum serviço iniciado.")
             return
@@ -604,6 +619,10 @@ def request_stop():
     except TimeoutError:
         custody.disable(ROOT)
     log("STOP_REQUEST · terminal")
+    try:
+        instance = custody.read(ROOT / custody.STATE)["instance"]
+    except Exception:
+        instance = None
     # Includes the probe, termination, S1 exit check, SIGKILL and reaping.
     # The extension is conditional on a notice from this same supervisor.
     start = time.monotonic()
@@ -618,9 +637,19 @@ def request_stop():
                 state = custody.read(ROOT / custody.STATE)
             except FileNotFoundError:
                 state = {}
-            if state.get("phase") != "CANCELLING":
+            if (
+                not instance
+                or state.get("instance") != instance
+                or state.get("phase") != "EXIT_CHECK"
+                or not readiness.integer(state.get("exit_us"), 1)
+            ):
                 raise SystemExit("Parada não confirmada. Preserve o perfil.")
-            deadline = start + 30 + shutdown.MAX_CHECK
+            # Same absolute end supplied on S1's private pipe, plus margins
+            # for the interpreter, kill/wait and post-worker family drain.
+            deadline = min(
+                start + 30 + shutdown.MAX_CHECK,
+                state["exit_us"] / 1e6 + shutdown.MARGIN + 7,
+            )
         time.sleep(0.15)
     try:
         state = custody.read(ROOT / custody.STATE)
@@ -713,7 +742,8 @@ def main(args):
                 if not status():
                     raise SystemExit(2)
             elif action == "stop":
-                request_stop()
+                with custody.acquire(ROOT / "s3.stopping.lock"):
+                    request_stop()
             elif action == "ack-failure":
                 with (
                     custody.serialize(ROOT),
@@ -726,7 +756,8 @@ def main(args):
                     "Apenas circuito de reinícios reconhecido. Serviço desativado. C1 preservada."
                 )
             else:
-                launch(action, journal)
+                with custody.acquire(ROOT / "s3.launch.lock"):
+                    launch(action, journal)
         except BaseException as exc:
             journal.note("CLI_FAILURE", action=action, exc=exc)
             raise

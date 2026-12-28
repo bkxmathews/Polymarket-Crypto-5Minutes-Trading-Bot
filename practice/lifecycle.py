@@ -180,7 +180,7 @@ class Worker:
         self.phase = state
         self.send(state)
         self.journal.note(
-            "STAGE", state=state, instructions_100k=getattr(self, "vm_steps", 0)
+            "STAGE", state=state, vm_callbacks=getattr(self, "vm_steps", 0)
         )
         if state == "ENGINE_ARMED" and self.channel:
             until = now() + 5

@@ -81,6 +81,9 @@ EXTRA = {
         for s in (
             "orphan",
             "orphan_periodic",
+            "orphan_transport",
+            "orphan_native",
+            "abrupt",
             "double_loss",
             "register",
             "activation_term",
@@ -115,7 +118,7 @@ DIRECT = {
     "thread_int",
 }
 STOPS = {"cli_pre", "cli_body", "cli_check"}
-LOST = {"orphan", "double_loss", "orphan_periodic"}
+LOST = {"orphan", "double_loss", "orphan_periodic", "orphan_native", "orphan_transport"}
 DENIED = {"noip", "sup_kill", "quarantine", "keylock", "budget"}
 NO_INJECTION = {
     "pure",
@@ -298,6 +301,14 @@ class Trial:
             configure(self.work, self.port, "kill")
         if self.kind not in NO_INJECTION:
             startup_faults.install(self.work)
+            if self.kind == "orphan_transport":
+                (self.work / "practice" / "ws_child.py").write_text(
+                    "import sys,json,time,pathlib\n"
+                    "root=pathlib.Path(json.loads(sys.argv[1])['packages'])\n"
+                    "(root/'unowned').touch()\n"
+                    "end=time.monotonic()+25\n"
+                    "while not (root/'release').exists() and time.monotonic()<end:time.sleep(.01)\n"
+                )
         self.info["edited_copy"] = {
             str(f.relative_to(self.work)): storage.digest(f)
             for f in self.work.rglob("*")
@@ -340,7 +351,13 @@ class Trial:
         self.env["PATH"] = (
             str(Path(sys.executable).parent) + os.pathsep + self.env["PATH"]
         )
-        if self.kind in ("freeze_skip", "orphan", "orphan_periodic", "double_loss"):
+        if self.kind in (
+            "freeze_skip",
+            "orphan",
+            "orphan_periodic",
+            "double_loss",
+            "orphan_transport",
+        ):
             self.env["ANDROID_ROOT"] = "without-subreeper"
         self.zero = time.monotonic()
 
@@ -579,7 +596,10 @@ class Trial:
         self.info["start_rc"] = rc
         self.info["start_s"] = round(time.monotonic() - self.started, 4)
         denied = (
-            k in DENIED or k in STOPS or self.direct or k in ("orphan", "double_loss")
+            k in DENIED
+            or k in STOPS
+            or self.direct
+            or (k in LOST and k != "orphan_periodic")
         )
         assert (rc != 0) == denied, ("start", self.label, rc)
         if k == "budget":
@@ -705,6 +725,8 @@ class Trial:
                 "keylock",
                 "noip",
                 "orphan",
+                "orphan_transport",
+                "orphan_native",
                 "double_loss",
             )
         ):
@@ -730,6 +752,7 @@ class Trial:
                 "full_timeout",
                 "noprog",
                 "worker_freeze",
+                "abrupt",
                 "before_usr",
                 "oldpid",
                 "oldnonce",

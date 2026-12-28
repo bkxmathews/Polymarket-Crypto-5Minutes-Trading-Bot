@@ -122,7 +122,7 @@ class Monitor:
             if kind == "VM":
                 self.note(
                     "PREFLIGHT_PROGRESS",
-                    instructions_100k=w.progress,
+                    vm_callbacks=w.progress,
                     remaining_ms=round(1000 * (w.deadline - clock)),
                 )
                 continue

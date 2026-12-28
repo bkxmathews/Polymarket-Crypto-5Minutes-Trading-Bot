@@ -251,7 +251,7 @@ class Window:
 
 
 class Watch:
-    """Independent consecutive-failure counters. Suspend gaps are not failures."""
+    """Legacy diagnostic model. Service authority is supervision.Monitor, never this counter."""
 
     def __init__(self):
         self.last = None
