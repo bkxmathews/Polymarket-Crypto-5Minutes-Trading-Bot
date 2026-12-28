@@ -26,6 +26,7 @@ def isolate(root, gate, reason):
 
 
 def before(root):
+    lifecycle.check()
     if blocked(root):
         raise RuntimeError("C2 · manutenção ou quarentena")
     cfg = st.policy(root)

@@ -380,6 +380,12 @@ class SecureServer(ThreadingHTTPServer):
         super().__init__(*args)
         self.socket.setblocking(False)
 
+    def server_activate(self):
+        # Last revocation point immediately before listen(2). The CLI's
+        # interlock is held across the initial publication and thread start.
+        lifecycle.check()
+        super().server_activate()
+
     def server_bind(self):
         # HTTPServer normally calls getfqdn here. Never wait for DNS to rebind a local IP.
         from socketserver import TCPServer
@@ -604,6 +610,7 @@ class Runtime:
         self.server = server
         self.address = server.server_address
         self.repair = threading.Event()
+        self.request_until = None
         self.budget = health.Window(3, 300)
         self.retry = 0
         self.delay = 1
@@ -685,6 +692,9 @@ class Runtime:
             raise RuntimeError("Motor interrompido")
         if time.monotonic() < self.retry:
             return
+        if self.request_until is not None and lifecycle.now() > self.request_until:
+            self.repair.clear()
+            self.request_until = None
         try:
             listening = old.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
         except OSError:
@@ -825,6 +835,7 @@ def serve():
         )
         while not owner.poll():
             if owner.repair_for(runtime.server.generation):
+                runtime.request_until = owner.request_until
                 runtime.repair.set()
             runtime.tick()
             owner.cycle(server.pulse)

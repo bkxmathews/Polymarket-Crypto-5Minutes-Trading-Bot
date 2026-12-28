@@ -181,6 +181,11 @@ def one_worker(probe, stopping, publication, circuit, adopted, timeout):
         reader, writer = os.pipe()
         notice = stack.enter_context(os.fdopen(reader, "rb", buffering=0))
         send_end = stack.enter_context(os.fdopen(writer, "wb", buffering=0))
+        signals, wakeup = os.pipe()
+        stack.enter_context(os.fdopen(signals, "rb", buffering=0))
+        wake_end = stack.enter_context(os.fdopen(wakeup, "wb", buffering=0))
+        os.set_blocking(signals, False)
+        os.set_blocking(wakeup, False)
         lease = stack.enter_context(custody.acquire(ROOT / custody.FAMILY))
         if stopping():
             return "STOP", 0, {}
@@ -203,20 +208,24 @@ def one_worker(probe, stopping, publication, circuit, adopted, timeout):
             child = subprocess.Popen(
                 PYTHON + [str(BASE / "run.py")],
                 close_fds=True,
-                pass_fds=(writer, lease.fileno(), peer.fileno()),
+                pass_fds=(writer, lease.fileno(), peer.fileno(), wakeup),
                 env=dict(
-                    os.environ, PRACTICE_EXIT_PIPE=str(writer), PRACTICE_STARTUP=args
+                    os.environ,
+                    PRACTICE_EXIT_PIPE=str(writer),
+                    PRACTICE_STARTUP=args,
+                    PRACTICE_WAKE=str(wakeup),
                 ),
             )
             lease.close()
             peer.close()
             send_end.close()
+            wake_end.close()
             wire = readiness.Channel(
                 parent, journal.instance, journal.attempt, child.pid, start
             )
             log(f"WORKER_START pid={child.pid}")
             watch = supervision.Monitor(
-                child, wire, start, timeout, probe, publication, circuit, log
+                child, wire, start, timeout, probe, publication, circuit, log, signals
             )
             why = watch.run(stopping)
         except Exception as exc:

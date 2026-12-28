@@ -199,7 +199,10 @@ class Worker:
 
     def repair_for(self, generation):
         request, self.repair = self.repair, None
-        return bool(request and request[0] == generation and now() - request[1] <= 5)
+        if request and request[0] == generation and now() - request[1] <= 5:
+            self.request_until = request[1] + 5
+            return True
+        return False
 
     def finish(self, result):
         require(

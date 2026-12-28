@@ -2,6 +2,7 @@
 
 import http.client
 import os
+import signal
 import ssl
 import time
 
@@ -70,7 +71,10 @@ class Status:
 class Monitor:
     """Own one Popen, one control socket and one non-renewable startup clock."""
 
-    def __init__(self, child, channel, start, timeout, probe, status, circuit, log):
+    def __init__(
+        self, child, channel, start, timeout, probe, status, circuit, log, signals=None
+    ):
+        self.signals = signals
         self.child, self.wire, self.probe = child, channel, probe
         self.status, self.circuit, self.log = status, circuit, log
         self.note = status.journal.note
@@ -95,6 +99,14 @@ class Monitor:
 
     def traffic(self, stopping):
         w = self.watch
+        if self.signals is not None:
+            try:
+                data = os.read(self.signals, 64)
+            except BlockingIOError:
+                data = b""
+            if signal.SIGTERM in data or signal.SIGINT in data:
+                self.note("DIRECT_SIGNAL", state=w.state)
+                raise Draining()
         for message in self.wire.read():
             clock = now()
             kind = message[0]
@@ -219,6 +231,7 @@ class Monitor:
             not w.cycles
             or clock - w.cycle_time >= health.STALL
             or report["cycles"] != w.cycles
+            or report["completed_us"] != w.cycle_us
         ):
             # Crossed a cycle boundary. Challenge afresh instead of mixing proofs.
             self.due = clock + 0.25

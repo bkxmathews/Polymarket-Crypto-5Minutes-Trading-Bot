@@ -195,7 +195,7 @@ class Attempt:
                 self.start - 1e-6 <= stamp <= clock
                 and (self.cycle_time is None or stamp > self.cycle_time)
             )
-            self.cycles, self.cycle_time = number, stamp
+            self.cycles, self.cycle_time, self.cycle_us = number, stamp, value
         elif kind == "LISTENER":
             require(
                 self.state == "ACCEPTING"
@@ -230,7 +230,11 @@ def proof(result, identity, generation, stall):
     require(stated == identity and all(integer(stated[i], 1) for i in (0, 2, 3)))
     require(integer(result.get("pid"), 1) and result["pid"] == identity[3])
     require(integer(result.get("generation"), 1) and result["generation"] == generation)
-    require(integer(result.get("cycles")) and result.get("mode") in MODES)
+    require(
+        integer(result.get("cycles"))
+        and integer(result.get("completed_us"))
+        and result.get("mode") in MODES
+    )
     if result.get("storage_ok") is not True:
         return "STORAGE"
     if result.get("auth") is not True:

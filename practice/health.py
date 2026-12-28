@@ -230,6 +230,7 @@ class Pulse:
                 mode=self.mode,
                 cycle_mode=self.mode,
                 cycles=self.cycles,
+                completed_us=int(self.completed_at * 1e6),
                 beats=rows,
             )
 

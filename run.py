@@ -19,6 +19,12 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, stop)
     if hasattr(signal, "SIGUSR1"):
         signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+    # SIGTERM received while Python is asleep/in a restarted syscall must
+    # also reach the supervisor. This pipe is independent of the progress queue.
+    if "PRACTICE_WAKE" in os.environ:
+        wake_fd = int(os.environ.pop("PRACTICE_WAKE"))
+        os.set_inheritable(wake_fd, False)
+        signal.set_wakeup_fd(wake_fd, warn_on_full_buffer=False)
     sys.path.append(str(Path(__file__).resolve().parent))
     from practice import lifecycle
 
