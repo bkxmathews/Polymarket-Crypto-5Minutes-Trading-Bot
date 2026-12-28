@@ -4,10 +4,9 @@ import json
 import sqlite3
 import sys
 import socket
-from . import health, diagnostics, maintenance, shutdown, forensic
+from . import health, diagnostics, maintenance, shutdown, forensic, lifecycle
 from contextlib import nullcontext
 import secrets
-import signal
 from http.cookies import SimpleCookie, CookieError
 from urllib.parse import parse_qs
 from .access import Access, COOKIE, TTL, private
@@ -175,18 +174,35 @@ class Handler(BaseHTTPRequestHandler):
                 srv.secret, token
             ):
                 return self.send({}, 403)
-            with srv.access.tx() as db:
-                db.execute("select 1 from sessions limit 1").fetchone()
-            if srv.store.gate.status()["blocked"]:
+            auth = srv.access.available()
+            status = srv.store.gate.status()
+            storage_ok = not srv.store.monitor.tripped.is_set()
+            if status["blocked"]:
                 mode = "KILL"
             else:
-                with srv.store.tx(False) as db:
-                    mode = control(db)[0]
+                try:
+                    with srv.store.tx(False, timeout=0.15) as db:
+                        mode = control(db)[0]
+                except sqlite3.Error:
+                    storage_ok = False
+                    mode = srv.pulse.snapshot()["mode"]
             srv.pulse.beat("https", "RESPONDING")
             report = srv.pulse.snapshot()
             report.update(
                 nonce=token.split(".")[1],
                 mode=mode,
+                auth=auth,
+                identity=lifecycle.current.identity if lifecycle.current else None,
+                engine_alive=srv.worker.is_alive(),
+                storage_ok=storage_ok,
+                guard_ok=(
+                    not status["fault"]
+                    and not status["publishing"]
+                    and (
+                        not status["blocked"]
+                        or (status["persisted"] and status["recorded"])
+                    )
+                ),
                 generation=srv.generation,
                 storage=srv.store.monitor.report,
                 journal=srv.store.audit.stats(),
@@ -452,50 +468,23 @@ class SecureServer(ThreadingHTTPServer):
         self.pulse.beat("interface", "ACCEPT_LOOP")
 
 
-def start_server(root, port=8501):
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    lock = (root / "worker.lock").open("a+b")
-    try:
-        if os.name == "nt":
-            import msvcrt
-
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        lock.close()
-        raise RuntimeError("Outra instância já controla o banco")
-    try:
-        cfg = maintenance.before(root)
-        access = Access(root)
-        server = SecureServer((access.address, port), Handler)
-    except BaseException:
-        lock.close()
-        raise
-    server.root = root
-    server.access = access
-    server.lock_file = lock
-    audit = forensic.Recorder(root)
-    try:
-        server.secret = health.key(root)
-        server.pulse = health.Pulse()
-        server.store = Ledger(root / "practice.sqlite", audit=audit)
-        maintenance.Monitor(root, server.store, cfg)
-        server.store.recover()
-        with server.store.tx() as db:
-            event(db, "SERVER_START", "HTTPS · " + access.address)
-    except BaseException as exc:
-        audit.emit("startup_error", error=exc, critical=True)
-        audit.start()
-        audit.stop()
-        server.server_close()
-        lock.close()
-        raise
+def _prepare(server, root, cfg):
+    server.secret = health.key(root)
+    server.pulse = health.Pulse()
     server.wake = threading.Event()
     server.done = threading.Event()
+    lifecycle.step("STORE_OPEN")
+    if lifecycle.current:
+        lifecycle.current.store_touched = True
+    server.store = Ledger(root / "practice.sqlite", audit=server.audit)
+    maintenance.Monitor(root, server.store, cfg)
+    lifecycle.step("C1_BOUND")
+    lifecycle.step("RECONCILING")
+    server.store.recover()
+    lifecycle.check()
+    with server.store.tx() as db:
+        event(db, "SERVER_START", "HTTPS · " + server.access.address)
+    lifecycle.check()
     engine = Engine(server.store)
     server.engine = engine
     server.hub = engine.lab.hub
@@ -513,11 +502,99 @@ def start_server(root, port=8501):
             server.hub.profile_error = "Perfil inválido. Usando aggTrade multiplex"
     engine.pulse = server.pulse
     engine.lab.pulse = server.pulse
-    server.worker = threading.Thread(
-        target=engine.loop, args=(server.wake, server.done), daemon=True
-    )
-    server.worker.start()
-    return server
+
+    def run_engine():
+        if not lifecycle.current or not lifecycle.current.revoked():
+            engine.loop(server.wake, server.done)
+
+    server.worker = threading.Thread(target=run_engine, daemon=True)
+    lifecycle.step("ENGINE_ARMED")
+    server.server_bind()  # reserve an address without enabling listen/accept
+    lifecycle.step("LISTENER_BOUND")
+    with lifecycle.admission():
+        server.server_activate()
+        lifecycle.check()
+        server.worker.start()
+
+
+def _cancel_prepare(server, notice):
+    """No engine, accept loop or periodic task started. Never simulate a full."""
+    owner = lifecycle.current
+    owner.draining()
+    if not owner.store_touched:
+        health.log(owner.root, "CANCELLED_BEFORE_STORE", owner.phase)
+        owner.finish("BEFORE_STORE")
+        return
+    trace = shutdown.PreparationTrace(owner.root, notice)
+    threading.Thread(target=trace.watch, daemon=True).start()
+    try:
+        monitor = server.store.monitor
+        with trace.stage("emergency"):
+            server.store.reconcile_emergency()
+        trace.final_check(monitor.cfg["timeout"])
+        with trace.stage("storage_full"):
+            monitor.finish(trace)
+        owner.finish("VERIFIED")
+    except BaseException as exc:
+        lifecycle.note("PREPARE_DRAIN_FAILED", exc=exc)
+        health.log(owner.root, "SHUTDOWN_FAILURE", health.error(exc))
+        raise
+    finally:
+        trace.finished.set()
+
+
+def start_server(root, port=8501, *, notice=None):
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lifecycle.check()
+    lock = (root / "worker.lock").open("a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        raise RuntimeError("Outra instância já controla o banco")
+    server = None
+    audit = forensic.Recorder(root)
+    try:
+        lifecycle.step("WORKER_LOCKED")
+        lifecycle.step("PREFLIGHT")
+        cfg = maintenance.before(root)
+        lifecycle.step("ACCESS_CHECK")
+        access = Access(root)
+        lifecycle.check()
+        server = SecureServer((access.address, port), Handler, False)
+        server.root = root
+        server.access = access
+        server.audit = audit
+        server.lock_file = lock
+        _prepare(server, root, cfg)
+        return server
+    except BaseException as exc:
+        try:
+            if isinstance(exc, lifecycle.Cancelled) and lifecycle.current:
+                lifecycle.note(
+                    "CANCELLING",
+                    state=lifecycle.current.phase,
+                    reason=lifecycle.current.reason,
+                )
+                _cancel_prepare(server, notice)
+            else:
+                audit.emit("startup_error", error=exc, critical=True)
+                lifecycle.note("STARTUP_FAILURE", exc=exc)
+        finally:
+            if server:
+                server.server_close()
+            audit.start()
+            audit.stop()
+            lock.close()
+        raise
 
 
 class Runtime:
@@ -543,6 +620,8 @@ class Runtime:
 
     def launch(self):
         def listen(s):
+            if lifecycle.current and lifecycle.current.revoked():
+                return
             try:
                 s.serve_forever(0.25)
             except Retired:
@@ -559,6 +638,8 @@ class Runtime:
         self.listener = threading.Thread(
             target=listen, args=(self.server,), daemon=True
         )
+        if lifecycle.current and lifecycle.current.poll():
+            return
         self.listener.start()
         health.log(
             self.server.root, "LISTENER_START", f"generation={self.server.generation}"
@@ -571,7 +652,8 @@ class Runtime:
             s.retired.set()
             s.expire()
         with stage("listener_join"):
-            self.listener.join(1)
+            if self.listener.ident is not None:
+                self.listener.join(1)
             if self.listener.is_alive():
                 raise TimeoutError("Listener ainda ativo")
         with stage("listener_close"):
@@ -633,7 +715,14 @@ class Runtime:
             raise RuntimeError("Limite de recuperações")
         self.repair.clear()
         try:
-            new = SecureServer(self.address, Handler)
+            new = SecureServer(self.address, Handler, False)
+            try:
+                new.server_bind()
+                with lifecycle.admission():
+                    new.server_activate()
+            except BaseException:
+                new.server_close()
+                raise
         except OSError as exc:
             health.log(old.root, "BIND_FAILURE", health.error(exc))
             self.retry = time.monotonic() + self.delay
@@ -656,6 +745,9 @@ class Runtime:
         new.generation = old.generation + 1
         self.server = new
         self.launch()
+        if lifecycle.current:
+            lifecycle.check()
+            lifecycle.current.send("LISTENER", new.generation)
         self.delay = 1
         health.log(old.root, "LISTENER_RECOVERED", f"generation={new.generation}")
 
@@ -711,32 +803,34 @@ class Runtime:
 def serve():
     notice = shutdown.notice_pipe()
     root = Path.home() / ".poly-practice"
-    stopping = False
-    repair = False
-
-    def stop(*args):
-        nonlocal stopping
-        stopping = True
-
-    def request_repair(*args):
-        nonlocal repair
-        repair = True
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    if hasattr(signal, "SIGUSR1"):
-        signal.signal(signal.SIGUSR1, request_repair)
-    runtime = Runtime(start_server(root))
-    print("Prática · https://" + runtime.server.access.address + ":8501", flush=True)
-    reason = "Falha técnica"
-
+    owner = lifecycle.current
+    if owner is None:
+        lifecycle.bootstrap(lambda: 0)
+        owner = lifecycle.current
     try:
-        while not stopping:
-            if repair:
-                repair = False
+        server = start_server(root, notice=notice)
+    except lifecycle.Cancelled:
+        if not owner.cleared:
+            owner.finish("BEFORE_STORE")
+        if notice:
+            notice.close()
+        return
+
+    runtime = Runtime(server)
+    reason = "Falha técnica"
+    try:
+        lifecycle.step("ACCEPTING")
+        print(
+            "Prática · https://" + runtime.server.access.address + ":8501", flush=True
+        )
+        while not owner.poll():
+            if owner.repair_for(runtime.server.generation):
                 runtime.repair.set()
             runtime.tick()
+            owner.cycle(server.pulse)
             time.sleep(0.25)
+        reason = "Encerramento solicitado"
+    except lifecycle.Cancelled:
         reason = "Encerramento solicitado"
     except Exception as exc:
         runtime.server.store.audit.emit("runtime_failure", error=exc, critical=True)
@@ -746,11 +840,15 @@ def serve():
         trace = shutdown.Trace(runtime, notice)
         threading.Thread(target=trace.watch, daemon=True).start()
         try:
+            owner.draining()
+            lifecycle.note("DRAINING", reason=owner.reason)
             health.log(root, "SERVER_EXIT", reason)
             if not runtime.close(reason, trace=trace):
                 raise RuntimeError("C2 · bloqueado")
+            owner.finish("VERIFIED")
         except Exception as exc:
             try:
+                lifecycle.note("SHUTDOWN_FAILURE", exc=exc)
                 health.log(root, "SHUTDOWN_FAILURE", health.error(exc))
                 trace.stacks("abort")
             finally:

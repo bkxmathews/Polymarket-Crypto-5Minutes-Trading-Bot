@@ -1,0 +1,253 @@
+"""S3. Single-use, full-duplex worker channel and monotonic startup contract.
+
+No SQL, network endpoint, clock-of-day decision or deserialization of objects.
+One sender on each side (the main threads). A frame is never retried after
+a short write. Losing the channel revokes this attempt.
+"""
+
+import json
+import math
+import time
+
+FRAME = 512
+BATCH = 12
+LAG = 5
+BOOT_CLOCK = getattr(time, "CLOCK_BOOTTIME", None)
+if BOOT_CLOCK is not None:
+    try:
+        time.clock_gettime_ns(BOOT_CLOCK)
+    except (OSError, ValueError):
+        BOOT_CLOCK = None
+
+
+def now():
+    """Monotonic including suspend if available. Never infer elapsed time from UTC."""
+    if BOOT_CLOCK is not None:
+        return time.clock_gettime_ns(BOOT_CLOCK) / 1e9
+    return time.monotonic()
+
+
+class ProtocolError(Exception):
+    pass
+
+
+class Expired(TimeoutError):
+    pass
+
+
+def require(ok):
+    if not ok:
+        raise ProtocolError()
+
+
+def integer(value, low=0, high=2**63 - 1):
+    return type(value) is int and low <= value <= high
+
+
+def identifier(value):
+    return (
+        type(value) is str
+        and len(value) == 32
+        and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+class Channel:
+    """Identity is established by inherited FDs plus the direct child's Popen.
+
+    An instance ID is a correlation value, not an authorization secret. The
+    attempt counter is local to one supervisor. No shared inbox or replay file.
+    """
+
+    def __init__(self, sock, instance, attempt, pid, start):
+        require(identifier(instance) and integer(attempt, 1) and integer(pid, 1))
+        self.identity = [1, instance, attempt, pid]
+        self.sock = sock
+        sock.setblocking(False)
+        sock.set_inheritable(False)
+        self.sent = self.received = 0
+        self.last = start
+        self.buffer = bytearray()
+
+    def close(self):
+        self.sock.close()
+
+    def send(self, kind, number=0, value=0):
+        data = self.identity + [self.sent + 1, int(now() * 1e6), kind, number, value]
+        frame = (
+            json.dumps(data, ensure_ascii=True, separators=(",", ":")).encode() + b"\n"
+        )
+        require(len(frame) <= FRAME)
+        try:
+            size = self.sock.send(frame)
+        except OSError as exc:
+            raise ProtocolError() from exc
+        require(size == len(frame))
+        self.sent += 1
+
+    def _parse(self, line, clock):
+        require(0 < len(line) < FRAME)
+        try:
+            msg = json.loads(line.decode("ascii"))
+        except (ValueError, RecursionError) as exc:
+            raise ProtocolError() from exc
+        require(type(msg) is list and len(msg) == 9 and msg[:4] == self.identity)
+        require(all(integer(msg[i]) for i in (0, 2, 3, 4, 5, 7, 8)))
+        seq, stamp, kind, number, value = msg[4:]
+        require(seq == self.received + 1 and type(kind) is str and 1 <= len(kind) <= 32)
+        # The parent passed the original spawn instant to the child.
+        require(
+            int(self.last * 1e6) <= stamp <= int(clock * 1e6)
+            and clock - stamp / 1e6 <= LAG
+        )
+        self.last = stamp / 1e6
+        self.received = seq
+        return kind, number, value
+
+    def read(self):
+        """One bounded read. A flood is a protocol failure, never a busy loop."""
+        try:
+            data = self.sock.recv(BATCH * FRAME)
+        except BlockingIOError:
+            return []
+        if not data:
+            raise EOFError()
+        self.buffer.extend(data)
+        lines = self.buffer.split(b"\n")
+        self.buffer = lines.pop()
+        require(len(self.buffer) < FRAME and len(lines) <= BATCH)
+        clock = now()
+        return [self._parse(line, clock) for line in lines]
+
+
+# Only real boundaries. Repeated progress never changes the relative or absolute
+# deadline. Group small related states into a common (non-renewable) budget.
+STATES = (
+    "SPAWNED",
+    "HANDLERS_READY",
+    "WORKER_LOCKED",
+    "PREFLIGHT",
+    "ACCESS_CHECK",
+    "STORE_OPEN",
+    "C1_BOUND",
+    "RECONCILING",
+    "ENGINE_ARMED",
+    "LISTENER_BOUND",
+    "ACCEPTING",
+)
+MODES = ("KILL", "STOP", "PAUSE", "RUN")
+PHASE = {
+    "SPAWNED": "IMPORT",
+    "HANDLERS_READY": "IMPORT",
+    "WORKER_LOCKED": "IMPORT",
+    "PREFLIGHT": "PREFLIGHT",
+    "ACCESS_CHECK": "ACCESS",
+    "STORE_OPEN": "STORE",
+    "C1_BOUND": "STORE",
+    "RECONCILING": "RECOVERY",
+    "ENGINE_ARMED": "PROOF",
+    "LISTENER_BOUND": "PROOF",
+    "ACCEPTING": "PROOF",
+}
+
+
+def ceiling(timeout):
+    return 2 * timeout + 65
+
+
+class Attempt:
+    """Parent-owned state. Worker timestamps can only tighten, never extend."""
+
+    def __init__(self, start, timeout):
+        require(integer(timeout, 5, 300))
+        self.budgets = dict(
+            IMPORT=10,
+            PREFLIGHT=timeout + 3,
+            ACCESS=15,
+            STORE=10,
+            RECOVERY=timeout + 10,
+            PROOF=17,
+        )
+        self.start = start
+        self.end = start + ceiling(timeout)
+        self.deadline = start + self.budgets["IMPORT"]
+        self.state = "SPAWNED"
+        self.progress = self.generation = self.cycles = 0
+        self.cycle_time = self.accepted = None
+        self.permitted = self.ready = False
+        self.last = start
+
+    def check(self, clock):
+        if not self.ready and clock >= self.deadline:
+            raise Expired(self.state)
+
+    def step(self, message, clock):
+        self.check(clock)
+        kind, number, value = message
+        if kind == "VM":
+            require(self.state == "PREFLIGHT" and number > self.progress and not value)
+            self.progress = number
+        elif kind == "CYCLE":
+            require(self.state == "ACCEPTING" and number > self.cycles)
+            require(self.cycles < number <= 1 + int((clock - self.start) * 10))
+            stamp = value / 1e6
+            require(
+                self.start - 1e-6 <= stamp <= clock
+                and (self.cycle_time is None or stamp > self.cycle_time)
+            )
+            self.cycles, self.cycle_time = number, stamp
+        elif kind == "LISTENER":
+            require(
+                self.state == "ACCEPTING"
+                and number == self.generation + 1
+                and not value
+            )
+            self.generation = number
+        else:
+            index = STATES.index(self.state) + 1
+            require(index < len(STATES) and kind == STATES[index])
+            require(not number and not value)
+            if kind == "LISTENER_BOUND":
+                require(self.permitted)
+            if kind == "ACCEPTING":
+                self.generation = 1
+                self.accepted = clock
+            if PHASE[kind] != PHASE[self.state]:
+                self.deadline = min(self.end, clock + self.budgets[PHASE[kind]])
+            self.state = kind
+        self.last = clock
+
+    def grant(self, clock):
+        self.check(clock)
+        require(self.state == "ENGINE_ARMED" and not self.permitted)
+        self.permitted = True
+
+
+def proof(result, identity, generation, stall):
+    """Validate the TLS/HMAC observation. Readiness also needs private evidence."""
+    require(type(result) is dict and type(result.get("identity")) is list)
+    stated = result["identity"]
+    require(stated == identity and all(integer(stated[i], 1) for i in (0, 2, 3)))
+    require(integer(result.get("pid"), 1) and result["pid"] == identity[3])
+    require(integer(result.get("generation"), 1) and result["generation"] == generation)
+    require(integer(result.get("cycles")) and result.get("mode") in MODES)
+    if result.get("storage_ok") is not True:
+        return "STORAGE"
+    if result.get("auth") is not True:
+        return "AUTH"
+    if result.get("guard_ok") is not True:
+        return "C1"
+    beats = result.get("beats")
+    require(type(beats) is dict and type(beats.get("engine")) is dict)
+    engine = beats["engine"]
+    age = engine.get("age")
+    require(type(age) in (float, int) and 0 <= age <= 1e10 and math.isfinite(age))
+    if (
+        not result["cycles"]
+        or engine.get("state") != "COMPLETED"
+        or result.get("cycle_mode") != result["mode"]
+    ):
+        return "ENGINE"
+    if result.get("engine_alive") is not True or age > stall:
+        return "STALLED"
+    return "OK"

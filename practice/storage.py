@@ -19,9 +19,19 @@ if __name__ == "__main__":
     sys.path.append(str(Path(__file__).resolve().parent.parent))
     from practice import forensic
 else:
-    from . import forensic
+    from . import forensic, lifecycle
 
 _child = None
+_progress_fd = None
+_steps = 0
+
+
+def _advance():
+    # Callback must not block, log, or re-enter SQLite. The parent watcher
+    # coalesces actual VM work, not heartbeats.
+    global _steps
+    _steps += 1
+    return 0
 
 
 def _phase(phase, **fields):
@@ -210,6 +220,8 @@ def inspect(path, level="full"):
         if _child is not None:
             db.execute("select 1 from sqlite_schema limit 1").fetchall()
             _phase("inspect_snapshot", level=level)
+        if _progress_fd is not None:
+            db.set_progress_handler(_advance, 100000)
         result = verify(db, level)
     _phase("inspect_close", level=level)
     return result
@@ -398,41 +410,114 @@ def execute(root, kind, cfg):
 
 def launch(root, kind, cfg, *, scope="manual"):
     job = time.monotonic_ns()
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-I",
-            "-B",
-            "-S",
-            str(Path(__file__).resolve()),
-            str(root),
-            kind,
-            json.dumps(cfg),
-            str(os.getpid()),
-            scope,
-            str(job),
-        ],
-        close_fds=True,
-        stdin=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-    )
-    proc.s2_job = dict(job=job, child=proc.pid, kind=kind, scope=scope)
-    return proc
+    vm = scope == "startup" and lifecycle.current is not None
+    fds = lifecycle.inherited()
+    env = None
+    if vm:
+        reader, writer = os.pipe()
+        for fd in (reader, writer):
+            os.set_blocking(fd, False)
+        fds += (writer,)
+        env = dict(os.environ, PRACTICE_VM_PIPE=str(writer))
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-S",
+                str(Path(__file__).resolve()),
+                str(root),
+                kind,
+                json.dumps(cfg),
+                str(os.getpid()),
+                scope,
+                str(job),
+            ],
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            pass_fds=fds,
+            env=env,
+        )
+        proc.s2_job = dict(job=job, child=proc.pid, kind=kind, scope=scope)
+        proc.vm = reader if vm else None
+        lifecycle.note("SPAWN", kind=kind, child=proc.pid, job=job, scope=scope)
+        return proc
+    except BaseException:
+        if vm:
+            os.close(reader)
+        if proc is not None:
+            proc.kill()
+            proc.communicate(timeout=1)
+        raise
+    finally:
+        if vm:
+            os.close(writer)
+
+
+def _collect(proc, timeout):
+    end = time.monotonic() + timeout
+    reader = getattr(proc, "vm", None)
+    expired = False
+    while True:
+        remaining = max(0, end - time.monotonic())
+        try:
+            output = proc.communicate(
+                timeout=remaining if reader is None else min(0.1, remaining)
+            )[0]
+            break
+        except subprocess.TimeoutExpired:
+            cancel = False
+            if reader is not None:
+                owner = lifecycle.current
+                cancel = owner.poll()
+                try:
+                    counts = os.read(reader, 4096)
+                except BlockingIOError:
+                    counts = b""
+                if counts and not cancel:
+                    try:
+                        owner.send("VM", int.from_bytes(counts[-8:], "big"))
+                    except lifecycle.Cancelled:
+                        cancel = True
+            if not cancel and time.monotonic() < end:
+                continue
+            expired = not cancel
+            proc.kill()
+            output = proc.communicate(timeout=1)[0]
+            # Never discard completed damage evidence, including the exit race.
+            if proc.returncode == 0:
+                break
+            if cancel:
+                raise lifecycle.Cancelled()
+            return dict(status="TIMEOUT", timeout_origin="parent")
+    if proc.returncode == 0:
+        try:
+            result = json.loads(output)
+            if expired and result.get("status") == "OK":
+                return dict(status="TIMEOUT", timeout_origin="parent")
+            return result
+        except ValueError:
+            pass
+    return dict(status="ERROR")
 
 
 def collect(proc, timeout):
     try:
-        output = proc.communicate(timeout=timeout)[0]
-        if proc.returncode == 0:
-            return json.loads(output)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate(timeout=1)
-        return dict(status="TIMEOUT", timeout_origin="parent")
-    except ValueError:
-        pass
-    return dict(status="ERROR")
+        return _collect(proc, timeout)
+    finally:
+        if getattr(proc, "vm", None) is not None:
+            os.close(proc.vm)
+            proc.vm = None
+        lifecycle.note(
+            "REAP" if proc.returncode is not None else "REAP_UNKNOWN",
+            child=proc.pid,
+            rc=proc.returncode,
+            job=getattr(proc, "s2_job", None),
+        )
 
 
 def check(root, kind, cfg, *, scope="manual"):
@@ -447,10 +532,22 @@ if __name__ == "__main__":
     _child = forensic.Recorder(Path(folder), helper=True)
     _child.aux = dict(job=int(job), child=os.getpid(), kind=kind, scope=scope)
 
+    if scope == "startup" and "PRACTICE_VM_PIPE" in os.environ:
+        _progress_fd = int(os.environ.pop("PRACTICE_VM_PIPE"))
+        os.set_inheritable(_progress_fd, False)
+
     def watch():
+        previous = 0
         while True:
             if os.getppid() != int(parent):
                 os._exit(72)
+            count = _steps
+            if _progress_fd is not None and count > previous:
+                try:
+                    os.write(_progress_fd, count.to_bytes(8, "big"))
+                    previous = count
+                except OSError:
+                    pass  # only progress samples may be dropped
             time.sleep(0.5)
 
     threading.Thread(target=watch, daemon=True).start()

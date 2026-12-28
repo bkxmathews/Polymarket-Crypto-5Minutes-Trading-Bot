@@ -23,7 +23,10 @@ def require(ok):
 
 def summary(root, expected=None, *, fail_safe=False):
     with ExitStack() as locks:
-        for name in ("supervisor.lock", "worker.lock", storage.DB + ".emergency.lock"):
+        names = ["supervisor.lock", "worker.lock", storage.DB + ".emergency.lock"]
+        if os.path.lexists(root / "s3.family.lock"):
+            names.append("s3.family.lock")
+        for name in names:
             f = locks.enter_context((root / name).open("rb"))
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require((root / "disabled").is_file() and not maintenance.blocked(root))

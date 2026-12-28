@@ -13,6 +13,8 @@ import time
 from collections import Counter, deque
 from contextlib import contextmanager
 
+from . import lifecycle
+
 ENV = (
     "PATH",
     "PREFIX",
@@ -72,10 +74,15 @@ class Channel:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     close_fds=True,
+                    pass_fds=lifecycle.inherited(),
                     env={k: os.environ[k] for k in ENV if k in os.environ},
                 )
+                lifecycle.note("SPAWN", kind="transport", child=self.process.pid)
             except BaseException:
                 self.sock.close()
+                if hasattr(self, "process"):
+                    self.process.kill()
+                    self.process.wait(timeout=1)
                 raise
 
     def read(self, until, opening=False):
@@ -155,6 +162,12 @@ class Channel:
                 action()
             try:
                 self.process.wait(timeout=1.5 if not action else 0.5)
+                lifecycle.note(
+                    "REAP",
+                    kind="transport",
+                    child=self.process.pid,
+                    rc=self.process.returncode,
+                )
                 return
             except subprocess.TimeoutExpired:
                 continue
@@ -189,8 +202,12 @@ class Broker:
             ):
                 raise TransportError("busy")
             ch = Channel(self, url, opts)
-            self.sessions[url] = ch
-            self.stats["spawned"] += 1
+            try:
+                self.sessions[url] = ch
+                self.stats["spawned"] += 1
+            except BaseException:
+                ch.close()
+                raise
         try:
             if ch.read(time.monotonic() + opts["open_timeout"] + 3, True)[0] != "ready":
                 raise TransportError("handshake")

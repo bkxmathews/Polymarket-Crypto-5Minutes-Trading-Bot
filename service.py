@@ -2,6 +2,11 @@
 
 import fcntl
 import getpass
+from contextlib import ExitStack
+import socket
+import threading
+import secrets
+from types import SimpleNamespace
 import os
 from pathlib import Path
 import shlex
@@ -13,8 +18,17 @@ from datetime import datetime, timezone
 
 BASE = Path(__file__).resolve().parent
 sys.path.append(str(BASE))
-from practice import health, maintenance, shutdown  # noqa: E402 - isolated interpreter path above
-from practice.access import Access, provision, repair_tls  # noqa: E402
+from practice import (
+    health,
+    maintenance,
+    shutdown,
+    storage,
+    readiness,
+    supervision,
+    lifecycle,
+    custody,
+)  # noqa: E402 - isolated interpreter path above
+from practice.access import Access, _profile, provision, repair_tls  # noqa: E402
 
 ROOT = Path.home() / ".poly-practice"
 STOP = ROOT / "disabled"
@@ -79,47 +93,6 @@ def terminate(child, timeout=shutdown.DRAIN + shutdown.MARGIN, notice=None):
             raise
 
 
-def monitor(child, probe, stopping):
-    watch = health.Watch()
-    due = time.monotonic() + health.CHECK
-    previous = None
-    last_progress = "no_report"
-    while child.poll() is None and not stopping():
-        if time.monotonic() < due:
-            time.sleep(0.25)
-            continue
-        due = time.monotonic() + health.CHECK
-        report = None
-        available = health.local_ip(probe.address)
-        if available:
-            try:
-                report = probe.check()
-                if report["pid"] != child.pid:
-                    raise ValueError("PID divergente")
-                beats = report["beats"]
-                last_progress = (
-                    f"mode={report['mode']} generation={report['generation']} ms={report['ms']} "
-                    + " ".join(
-                        f"{k}={v['state']}/{v['age']}s"
-                        for k, v in sorted(beats.items())
-                    )
-                )
-            except Exception as exc:
-                report = None
-                log("PROBE_FAILURE " + health.error(exc))
-        action = watch.evaluate(time.time(), available, report)
-        if action != previous or action in ("STALLED", "RESTART", "REBIND"):
-            log(
-                f"WATCH_{action} pid={child.pid} failures={watch.failures} stalled={watch.stalled} last={last_progress}"
-            )
-        previous = action
-        if action == "REBIND":
-            child.send_signal(signal.SIGUSR1)
-        elif action == "RESTART":
-            return True
-    return False
-
-
 def adopt_helpers():
     """Linux containers may lack a reaping PID 1. Android has its own init."""
     if (
@@ -152,87 +125,508 @@ def drain_helpers():
             time.sleep(0.05)
 
 
+def probe_for(root):
+    # Do not open auth SQLite, create sessions or load a private key in the
+    # supervisor/CLI. Check access storage in the authenticated worker instead.
+    config, folder = _profile(root)
+    return health.Probe(
+        root,
+        SimpleNamespace(address=config["address"], ca=folder / "practice-ca.crt"),
+        8501,
+    )
+
+
+def exit_proof(wire):
+    try:
+        proof = custody.read(ROOT / lifecycle.RECEIPT)
+        if proof["identity"] == wire.identity and proof["result"] in (
+            "BEFORE_STORE",
+            "VERIFIED",
+        ):
+            return proof
+    except Exception:
+        pass
+    return {}
+
+
+def containment(adopted, journal):
+    # Release of the kernel lease is mandatory even without /proc or prctl.
+    # All post-fork applications retain their copy until process exit.
+    end = time.monotonic() + 3
+    try:
+        if adopted:
+            drain_helpers()
+        while custody.held(ROOT / custody.FAMILY) or busy(ROOT / "worker.lock"):
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.05)
+    except Exception as exc:
+        journal.note("DRAIN_FAILED", exc=exc)
+        return False
+    return True
+
+
+def one_worker(probe, stopping, publication, circuit, adopted, timeout):
+    journal = publication.journal
+    journal.attempt += 1
+    child = wire = watch = None
+    result, why = {}, "SPAWN_ERROR"
+    clear = False
+    # Reserve *before* creating the process. A crash in Popen or before
+    # WORKER_START cannot remove the fence or refund an unverified attempt.
+    with ExitStack() as stack:
+        parent, peer = socket.socketpair()
+        stack.enter_context(parent)
+        stack.enter_context(peer)
+        reader, writer = os.pipe()
+        notice = stack.enter_context(os.fdopen(reader, "rb", buffering=0))
+        send_end = stack.enter_context(os.fdopen(writer, "wb", buffering=0))
+        lease = stack.enter_context(custody.acquire(ROOT / custody.FAMILY))
+        if stopping():
+            return "STOP", 0, {}
+        circuit.reserve()
+        start = readiness.now()
+        args = ".".join(
+            map(
+                str,
+                (
+                    journal.instance,
+                    journal.attempt,
+                    os.getpid(),
+                    lease.fileno(),
+                    peer.fileno(),
+                    int(start * 1e6),
+                ),
+            )
+        )
+        try:
+            child = subprocess.Popen(
+                PYTHON + [str(BASE / "run.py")],
+                close_fds=True,
+                pass_fds=(writer, lease.fileno(), peer.fileno()),
+                env=dict(
+                    os.environ, PRACTICE_EXIT_PIPE=str(writer), PRACTICE_STARTUP=args
+                ),
+            )
+            lease.close()
+            peer.close()
+            send_end.close()
+            wire = readiness.Channel(
+                parent, journal.instance, journal.attempt, child.pid, start
+            )
+            log(f"WORKER_START pid={child.pid}")
+            watch = supervision.Monitor(
+                child, wire, start, timeout, probe, publication, circuit, log
+            )
+            why = watch.run(stopping)
+        except Exception as exc:
+            journal.note("MONITOR_ERROR", exc=exc)
+            why = "MONITOR_ERROR"
+        finally:
+            lease.close()
+            peer.close()
+            send_end.close()
+            if child is not None:
+                if why == "EOF":
+                    try:
+                        child.wait(0.3)
+                    except subprocess.TimeoutExpired:
+                        pass
+                if child.poll() is None:
+                    try:
+                        publication.publish("CANCELLING", child.pid, reason=why)
+                    except Exception as exc:
+                        journal.note("STATE_FAILED", exc=exc)
+                    if wire:
+                        try:
+                            wire.send("CANCEL")
+                        except readiness.ProtocolError:
+                            journal.note("CANCEL_CHANNEL_FAILED")
+                    # Do not send a default-action signal in the interpreter's
+                    # handler installation gap. The private cancel stays queued.
+                    if watch is None or watch.watch.state == "SPAWNED":
+                        try:
+                            child.wait(0.5)
+                        except subprocess.TimeoutExpired:
+                            pass
+                    journal.note("DRAINING", worker=child.pid, reason=why)
+                    terminate(child, notice=notice)
+                if wire and child.returncode == 0:
+                    result = exit_proof(wire)
+                journal.note(
+                    "REAP",
+                    child=child.pid,
+                    rc=child.returncode,
+                    phase=watch.watch.state if watch else "SPAWNED",
+                    cause=why,
+                    receipt=result.get("result"),
+                )
+            clear = containment(adopted, journal)
+    if not clear:
+        circuit.finish(True, "BLOCKED_HELPER", unsafe=True)
+        publication.publish("BLOCKED_HELPER")
+        log("BLOCKED_HELPER · reinício bloqueado")
+        raise RuntimeError("helper")
+    code = child.returncode if child else 1
+    clean = code == 0 and bool(result)
+    # Classify a *confirmed* direct INT/TERM separately from parent recovery.
+    early_signal = (
+        code in (-signal.SIGINT, -signal.SIGTERM, 130)
+        and why in ("EOF", "EXIT")
+        and (not watch or not watch.watch.ready)
+    )
+    if (
+        stopping()
+        or early_signal
+        or why == "DRAIN"
+        or (
+            clean
+            and why in ("EOF", "EXIT", "STOP")
+            and result.get("reason") in ("SIGTERM", "SIGINT", "DISABLED")
+        )
+    ):
+        circuit.finish(not clean, "STOP" if clean else "STOP_INCOMPLETE")
+        return "STOP" if clean else "STOP_INCOMPLETE", code, result
+    phase = watch.watch.state if watch else "SPAWNED"
+    if why in ("EOF", "EXIT"):
+        why = "EXIT_" + phase
+    if why == "DEADLINE_ACCEPTING" and watch.problem:
+        why = "PROOF_" + watch.problem
+    if maintenance.blocked(ROOT):
+        why = "QUARANTINE"
+    if why == "NETWORK" and not clean:
+        why = "NETWORK_DRAIN_FAILURE"
+    circuit.finish(why != "NETWORK", why)
+    if why != "NETWORK":
+        log(f"WATCH_RESTART reason={why} phase={phase}")
+    return why, code, result
+
+
+def manage(publication, stopping, signal_number, adopted):
+    journal = publication.journal
+    start = readiness.now()
+    circuit = custody.Circuit(ROOT, journal)
+    if circuit.block:
+        publication.publish("BLOCKED_" + circuit.block)
+        log("RESTART_LIMIT · " + circuit.block)
+        return 1
+    if custody.held(ROOT / custody.FAMILY) or busy(ROOT / "worker.lock"):
+        publication.publish("BLOCKED_FAMILY")
+        return 1
+    circuit.save("SUPERVISOR_START")
+    publication.publish("PREPARING")
+    if maintenance.blocked(ROOT):
+        publication.publish("QUARANTINE")
+        log("STORAGE_BLOCK · manutenção ou quarentena")
+        return 1
+
+    # A blocked CA, configuration read or key lock cannot exempt the parent
+    # forever. There are no workers yet. Join this timer *before* any fork.
+    def expire():
+        os._exit(71)
+
+    timer = threading.Timer(supervision.BOOTSTRAP, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        timeout = storage.policy(ROOT)["timeout"]
+        probe = probe_for(ROOT)
+    finally:
+        timer.cancel()
+        timer.join()
+    if readiness.now() - start >= supervision.BOOTSTRAP:
+        publication.publish("BOOTSTRAP_TIMEOUT")
+        return 1
+    wait = None
+    while not stopping():
+        if maintenance.blocked(ROOT):
+            publication.publish("QUARANTINE")
+            return 1
+        if not health.local_ip(probe.address):
+            if wait is None:
+                log("WAIT_CONFIGURED_IP")
+                wait = readiness.now() + supervision.WAIT_IP
+                publication.publish("WAIT_IP", deadline=int(wait * 1e6))
+            if readiness.now() >= wait:
+                publication.publish("IP_UNAVAILABLE")
+                return 1
+            time.sleep(0.2)
+            continue
+        if wait is not None:
+            log("CONFIGURED_IP_RETURNED")
+        why, code, receipt = one_worker(
+            probe, stopping, publication, circuit, adopted, timeout
+        )
+        if why in ("STOP", "STOP_INCOMPLETE"):
+            reason = "VOLUNTARY_STOP" if STOP.exists() else "PROCESS_EXIT"
+            if why == "STOP_INCOMPLETE":
+                reason = why
+            log(f"{reason} code={code} signal={signal_number()}")
+            publication.publish(
+                "STOPPED" if why == "STOP" else why,
+                reason=receipt.get("result", "NO_WORKER"),
+            )
+            return int(why != "STOP")
+        if circuit.block or why == "QUARANTINE":
+            phase = "RESTART_LIMIT" if circuit.block else why
+            publication.publish(phase, reason=why)
+            log(phase + " · verifique antes de iniciar")
+            return 1
+        if why == "NETWORK":
+            # No restart storm when interface availability oscillates.
+            publication.publish("IP_UNAVAILABLE")
+            return 1
+        delay = 2 ** min(3, max(0, len(circuit.marks) - 1))
+        publication.publish("RESTART_PENDING", reason=why)
+        log(f"TECHNICAL_RESTART code={code} wait={delay}s")
+        for _ in range(delay * 10):
+            if stopping():
+                break
+            time.sleep(0.1)
+    publication.publish("STOPPED", reason="NO_WORKER")
+    return 0
+
+
 def supervise():
     guard = lock(LOCK)
     if not guard:
         raise SystemExit("Supervisor já ativo")
-    guard.truncate(0)
-    guard.write(str(os.getpid()))
-    guard.flush()
+    with guard:
+        stopping_signal = None
 
-    adopted = adopt_helpers()
-    stopping_signal = None
+        def stop(signum, frame):
+            nonlocal stopping_signal
+            stopping_signal = signum
 
-    def stop(signum, frame):
-        nonlocal stopping_signal
-        stopping_signal = signum
+        def stopping():
+            return stopping_signal is not None or STOP.exists()
 
-    def stopping():
-        return stopping_signal is not None or STOP.exists()
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    backoff = 1
-    probe = health.Probe(ROOT, Access(ROOT), 8501)
-    budget = health.Window(4, 600)
-    offline = False
-    log("SUPERVISOR_START")
-    while not stopping():
-        if maintenance.blocked(ROOT):
-            log("STORAGE_BLOCK · manutenção ou quarentena")
-            break
-        if busy(ROOT / "worker.lock"):
-            log("WORKER_PRESENT · aguardando liberação do banco")
-            time.sleep(2)
-            continue
-        if not health.local_ip(probe.address):
-            if not offline:
-                log("WAIT_CONFIGURED_IP")
-            offline = True
-            time.sleep(2)
-            continue
-        if offline:
-            log("CONFIGURED_IP_RETURNED")
-        offline = False
-        started = time.monotonic()
-        reader, writer = os.pipe()
-        with os.fdopen(reader, "rb", buffering=0) as notice:
-            with os.fdopen(writer, "wb", buffering=0):
-                child = subprocess.Popen(
-                    PYTHON + [str(BASE / "run.py")],
-                    close_fds=True,
-                    pass_fds=(writer,),
-                    env=dict(os.environ, PRACTICE_EXIT_PIPE=str(writer)),
-                )
-            log(f"WORKER_START pid={child.pid}")
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
+        if hasattr(signal, "SIGUSR1"):
+            signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+        guard.truncate(0)
+        guard.write(str(os.getpid()))
+        guard.flush()
+        instance = os.environ.pop("PRACTICE_INSTANCE", None) or secrets.token_hex(16)
+        journal = custody.Journal(ROOT, "supervisor", instance)
+        publication = supervision.Status(ROOT, journal)
+        adopted = adopt_helpers()
+        log("SUPERVISOR_START")
+        journal.note(
+            "SUPERVISOR_START",
+            adopted=adopted,
+            boottime=readiness.BOOT_CLOCK is not None,
+        )
+        try:
+            code = manage(publication, stopping, lambda: stopping_signal, adopted)
+        except Exception as exc:
+            journal.note("FATAL", exc=exc)
             try:
-                restart = monitor(child, probe, stopping)
-            except Exception as exc:
-                log("MONITOR_ERROR " + health.error(exc))
-                restart = True
-            finally:
-                terminate(child, notice=notice)
-                if adopted:
-                    drain_helpers()
-        if (child.returncode == 0 and not restart) or stopping():
-            reason = "VOLUNTARY_STOP" if STOP.exists() else "PROCESS_EXIT"
-            if STOP.exists() and child.returncode != 0:
-                reason = "STOP_INCOMPLETE"
-            log(f"{reason} code={child.returncode} signal={stopping_signal}")
+                if publication.last.get("phase") != "BLOCKED_HELPER":
+                    publication.publish("FAILED", reason=health.error(exc))
+            except Exception as secondary:
+                journal.note("STATE_FAILED", exc=secondary)
+            log("SUPERVISOR_FAILURE " + health.error(exc))
+            code = 1
+        finally:
+            log("SUPERVISOR_EXIT")
+        raise SystemExit(code)
+
+
+def confirmed(snapshot):
+    # A file or PID alone never proves readiness. Challenge the live process,
+    # then make sure neither owner nor generation changed during that probe.
+    if (
+        not snapshot["phase"].startswith("READY_")
+        or STOP.exists()
+        or maintenance.blocked(ROOT)
+    ):
+        return None
+    if not (
+        busy(LOCK)
+        and busy(ROOT / "worker.lock")
+        and custody.held(ROOT / custody.FAMILY)
+    ):
+        return None
+    identity = [1, snapshot["instance"], snapshot["attempt"], snapshot["pid"]]
+    report = probe_for(ROOT).check()
+    if readiness.proof(report, identity, snapshot["generation"], health.STALL) != "OK":
+        return None
+    current = custody.read(ROOT / custody.STATE)
+    for key in ("instance", "supervisor", "attempt", "pid", "generation", "phase"):
+        if snapshot[key] != current[key]:
+            return None
+    if (
+        not (0 <= readiness.now() - current["at"] / 1e6 <= 3 * health.CHECK)
+        or current["phase"] != "READY_" + report["mode"]
+        or not busy(LOCK)
+        or not busy(ROOT / "worker.lock")
+        or STOP.exists()
+        or maintenance.blocked(ROOT)
+    ):
+        return None
+    return report
+
+
+def status():
+    if maintenance.blocked(ROOT):
+        print("C2 · manutenção ou quarentena. Não iniciar.")
+    active, worker = busy(LOCK), busy(ROOT / "worker.lock")
+    print("Supervisor", active, "· processo", worker)
+    if not active and not worker and not custody.held(ROOT / custody.FAMILY):
+        print("HTTPS sem processo local")
+        try:
+            previous = custody.read(ROOT / custody.STATE)
+        except FileNotFoundError:
+            return not maintenance.blocked(ROOT)
+        print("Último supervisor", previous["phase"])
+        return previous["phase"] == "STOPPED" and not maintenance.blocked(ROOT)
+    try:
+        current = custody.read(ROOT / custody.STATE)
+        print("Estado do supervisor", current["phase"], current["reason"])
+        report = confirmed(current)
+        if report:
+            print(
+                "Armazenamento",
+                report.get("storage"),
+                "HTTPS confirmado",
+                report["ms"],
+                "ms · PID",
+                report["pid"],
+                "· geração",
+                report["generation"],
+                "· modo",
+                report["mode"],
+            )
+            for name, beat in sorted(report["beats"].items()):
+                print(name, beat["state"], beat["age"], "s")
+            if not any(k.startswith("lab:") for k in report["beats"]):
+                print("Laboratório sem amostra nesta execução")
+            return True
+    except Exception as exc:
+        print("HTTPS não confirmado", health.error(exc))
+    print("Prontidão não confirmada. Consulte os registros S3.")
+    return False
+
+
+def launch(action, journal):
+    if maintenance.blocked(ROOT):
+        raise SystemExit("C2 · manutenção ou quarentena")
+    started = readiness.now()
+    within = (
+        supervision.BOOTSTRAP
+        + supervision.WAIT_IP
+        + readiness.ceiling(storage.policy(ROOT)["timeout"])
+        + 3
+    )
+    with custody.serialize(ROOT):
+        if action == "boot" and STOP.exists():
+            print("Inicialização desativada. Nenhum serviço iniciado.")
+            return
+        if (
+            busy(LOCK)
+            or busy(ROOT / "worker.lock")
+            or custody.held(ROOT / custody.FAMILY)
+        ):
+            raise SystemExit("Instância ou auxiliar já ativo")
+        with custody.acquire(LOCK):
+            circuit = custody.Circuit(ROOT, journal)
+            if circuit.block:
+                raise SystemExit(
+                    "Circuito bloqueado. Inspecione antes de reconhecer a falha."
+                )
+            if action == "start" and STOP.exists():
+                STOP.unlink()
+                custody.sync(ROOT)
+        with LOG.open("a") as out:
+            child = subprocess.Popen(
+                PYTHON + [str(BASE / "service.py"), "supervise"],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=out,
+                env=dict(os.environ, PRACTICE_INSTANCE=journal.instance),
+                close_fds=True,
+                start_new_session=True,
+            )
+    journal.note("LAUNCHED", supervisor=child.pid)
+    print("Lançamento solicitado. Aguardando prontidão autenticada.", flush=True)
+    while child.poll() is None and readiness.now() - started < within:
+        if STOP.exists():
             break
-        if not budget.take(time.monotonic()):
-            log("RESTART_LIMIT · 4 em 600s · verifique antes de iniciar")
-            break
-        if time.monotonic() - started > 60:
-            backoff = 1
-        log(f"TECHNICAL_RESTART code={child.returncode} wait={backoff}s")
-        for _ in range(backoff * 4):
-            if stopping():
-                break
-            time.sleep(0.25)
-        backoff = min(60, backoff * 2)
-    log("SUPERVISOR_EXIT")
-    guard.close()
+        try:
+            state = custody.read(ROOT / custody.STATE)
+            if (
+                state["instance"] == journal.instance
+                and state["supervisor"] == child.pid
+                and state["phase"].startswith("READY_")
+            ):
+                report = confirmed(state)
+                if report and child.poll() is None:
+                    journal.note(
+                        "CONFIRMED",
+                        worker=report["pid"],
+                        generation=report["generation"],
+                    )
+                    print(
+                        "Prontidão confirmada",
+                        report["mode"],
+                        "· https://" + _profile(ROOT)[0]["address"] + ":8501",
+                    )
+                    return
+        except FileNotFoundError:
+            pass
+        except Exception as exc:
+            journal.note("UNCONFIRMED", exc=exc)
+        time.sleep(0.2)
+    if child.poll() is not None or STOP.exists():
+        raise SystemExit("Inicialização interrompida. Consulte bash server.sh status")
+    print("Sem confirmação no prazo da CLI. O supervisor pode continuar ativo.")
+    raise SystemExit(2)
+
+
+def request_stop():
+    active = (
+        busy(LOCK) or busy(ROOT / "worker.lock") or custody.held(ROOT / custody.FAMILY)
+    )
+    try:
+        with custody.serialize(ROOT):
+            custody.disable(ROOT)
+    except TimeoutError:
+        custody.disable(ROOT)
+    log("STOP_REQUEST · terminal")
+    # Includes the probe, termination, S1 exit check, SIGKILL and reaping.
+    # The extension is conditional on a notice from this same supervisor.
+    start = time.monotonic()
+    deadline = start + 30
+    while (
+        busy(LOCK) or busy(ROOT / "worker.lock") or custody.held(ROOT / custody.FAMILY)
+    ):
+        if time.monotonic() >= deadline:
+            if deadline > start + 30:
+                raise SystemExit("Processo ainda ativo. Parada incompleta.")
+            try:
+                state = custody.read(ROOT / custody.STATE)
+            except FileNotFoundError:
+                state = {}
+            if state.get("phase") != "CANCELLING":
+                raise SystemExit("Parada não confirmada. Preserve o perfil.")
+            deadline = start + 30 + shutdown.MAX_CHECK
+        time.sleep(0.15)
+    try:
+        state = custody.read(ROOT / custody.STATE)
+    except FileNotFoundError:
+        state = {}
+    if (active or state) and state.get("phase") != "STOPPED":
+        raise SystemExit(
+            "Parada incompleta · sem confirmação normal. Preserve o perfil e consulte service.log."
+        )
+    if active and state.get("reason") == "VERIFIED":
+        print("Serviço parado · STORAGE_EXIT OK")
+    elif active and state.get("reason") == "BEFORE_STORE":
+        print("Cancelado antes da abertura do armazenamento.")
+    else:
+        print("Serviço desativado · sem nova comprovação do armazenamento.")
 
 
 def main(args):
@@ -246,7 +640,7 @@ def main(args):
             raise SystemExit("setup [IPv4 privado]")
         guard = lock(LOCK)
         worker = lock(ROOT / "worker.lock")
-        if not guard or not worker:
+        if not guard or not worker or custody.held(ROOT / custody.FAMILY):
             raise SystemExit("Pare o serviço antes de configurar")
         if action == "repair-tls":
             if len(args) != 1:
@@ -302,118 +696,32 @@ def main(args):
             check=True,
         )
         return
-    if action == "status":
-        if maintenance.blocked(ROOT):
-            print("C2 · manutenção ou quarentena. Não iniciar.")
-        print("Supervisor", busy(LOCK), "· processo", busy(ROOT / "worker.lock"))
-        if (ROOT / "access.json").exists():
-            try:
-                access = Access(ROOT)
-                print("https://" + access.address + ":8501")
-                if not health.local_ip(access.address):
-                    print("IP configurado ausente · aguardando rede")
-                elif busy(ROOT / "worker.lock"):
-                    report = health.Probe(ROOT, access, 8501).check()
-                    print(
-                        "Armazenamento",
-                        report.get("storage"),
-                        "HTTPS confirmado",
-                        report["ms"],
-                        "ms · PID",
-                        report["pid"],
-                        "· geração",
-                        report["generation"],
-                        "· modo",
-                        report["mode"],
-                    )
-                    for name, beat in sorted(report["beats"].items()):
-                        print(name, beat["state"], beat["age"], "s")
-                    if report["beats"]["engine"]["age"] > health.STALL:
-                        print("ALERTA · motor sem progresso")
-                    if not any(k.startswith("lab:") for k in report["beats"]):
-                        print("Laboratório sem amostra nesta execução")
-                else:
-                    print("HTTPS sem processo local")
-            except Exception as exc:
-                print("HTTPS não confirmado", health.error(exc))
-        if LOG.exists():
-            with LOG.open("rb") as f:
-                f.seek(max(0, LOG.stat().st_size - 2048))
-                print("\n".join(f.read().decode(errors="replace").splitlines()[-6:]))
-        return
-    if action == "stop":
-        offset = LOG.stat().st_size if LOG.exists() else 0
-        active = busy(ROOT / "worker.lock")
-        STOP.touch()
-        log("STOP_REQUEST · terminal")
-
-        # Include supervisor probe, signal delivery, kill/reap and helper drain.
-        def since_request():
-            with LOG.open("rb") as f:
-                f.seek(offset)
-                return f.read().decode(errors="replace")
-
-        start = time.monotonic()
-        deadline = start + 30
-        while busy(LOCK):
-            if time.monotonic() >= deadline:
-                if deadline > start + 30 or " STOP_CHECK_WAIT " not in since_request():
-                    break
-                deadline = start + 30 + shutdown.MAX_CHECK
-            time.sleep(0.25)
-        if busy(LOCK) or busy(ROOT / "worker.lock"):
-            raise SystemExit(
-                "Processo ainda ativo. Confira o status ou encerre o modo manual com Ctrl+C."
-            )
-        report = since_request()
-        if (
-            " STOP_INCOMPLETE " in report
-            or " STOP_TIMEOUT " in report
-            or (
-                active
-                and (
-                    " STORAGE_EXIT OK\n" not in report
-                    or " VOLUNTARY_STOP code=0 " not in report
+    if action in ("status", "stop", "boot", "start", "ack-failure"):
+        journal = custody.Journal(ROOT, "cli", secrets.token_hex(16))
+        journal.note("REQUEST", action=action)
+        try:
+            if action == "status":
+                if not status():
+                    raise SystemExit(2)
+            elif action == "stop":
+                request_stop()
+            elif action == "ack-failure":
+                with (
+                    custody.serialize(ROOT),
+                    custody.acquire(LOCK),
+                    custody.acquire(ROOT / "worker.lock"),
+                    custody.acquire(ROOT / custody.FAMILY),
+                ):
+                    custody.acknowledge(ROOT)
+                print(
+                    "Apenas circuito de reinícios reconhecido. Serviço desativado. C1 preservada."
                 )
-            )
-        ):
-            raise SystemExit(
-                "Parada incompleta · sem confirmação normal. Preserve o perfil e consulte service.log."
-            )
-        if active:
-            print("Serviço parado · STORAGE_EXIT OK")
-        else:
-            print("Serviço parado · sem worker inicial para confirmar")
-        return
-    if action in ("start", "boot"):
-        if maintenance.blocked(ROOT):
-            raise SystemExit("C2 · manutenção ou quarentena")
-        if action == "boot" and STOP.exists():
-            return
-        access = Access(ROOT)
-        if busy(LOCK) or busy(ROOT / "worker.lock"):
-            raise SystemExit("Instância já ativa")
-        if action == "start":
-            STOP.unlink(missing_ok=True)
-        with LOG.open("a") as out:
-            child = subprocess.Popen(
-                PYTHON + [str(BASE / "service.py"), "supervise"],
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=out,
-                start_new_session=True,
-            )
-        for _ in range(30):
-            if child.poll() is not None:
-                raise SystemExit("Falha ao iniciar. Consulte bash server.sh status")
-            if busy(ROOT / "worker.lock"):
-                break
-            time.sleep(0.1)
-        print(
-            "Supervisor iniciado. Confira bash server.sh status e abra https://"
-            + access.address
-            + ":8501"
-        )
+            else:
+                launch(action, journal)
+        except BaseException as exc:
+            journal.note("CLI_FAILURE", action=action, exc=exc)
+            raise
+        journal.note("CLI_DONE", action=action)
         return
     if action == "enable-boot":
         BOOT.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -435,12 +743,14 @@ def main(args):
             BOOT.unlink()
         return
     raise SystemExit(
-        "setup [IP] | repair-tls | export-ca | start | status | stop | enable-boot | disable-boot"
+        "setup [IP] | repair-tls | export-ca | start | status | stop | ack-failure | enable-boot | disable-boot"
     )
 
 
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except ValueError as exc:
-        raise SystemExit(str(exc))
+    except Exception as exc:
+        raise SystemExit(
+            "Falha local " + health.error(exc) + ". Consulte os registros S3."
+        )

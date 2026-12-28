@@ -4,7 +4,7 @@ import os
 import sqlite3
 import threading
 import time
-from . import emergency, forensic, health, storage as st
+from . import emergency, forensic, health, lifecycle, storage as st
 
 FATAL = {"CORRUPT", "UNSAFE", "FULL", "IO"}
 
@@ -33,6 +33,7 @@ def before(root):
     if os.path.lexists(path):
         result = st.check(root, "full", cfg, scope="startup")
         reason = result["status"]
+        lifecycle.note("PREFLIGHT_RESULT", status=reason)
     elif any(root.glob("practice.sqlite*")) or (root / "backups").exists():
         reason = "UNSAFE"
     else:

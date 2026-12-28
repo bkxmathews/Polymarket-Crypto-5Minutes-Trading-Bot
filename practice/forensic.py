@@ -26,7 +26,7 @@ _MODULES = frozenset(
     "ledger transactions risk emergency engine settlement lab paper experts exits "
     "storage maintenance web shutdown diagnostics forensic adaptive access "
     "migration quant learning capital strategy replay telemetry metrics evaluation "
-    "research market underlying feeds transport health".split()
+    "research market underlying feeds transport health readiness lifecycle custody supervision".split()
 )
 _MESSAGES = {
     1: "sql_error",

@@ -10,6 +10,7 @@ import ssl
 import stat
 import threading
 import time
+from .readiness import now as elapsed
 from collections import deque
 from datetime import datetime, timezone
 
@@ -197,6 +198,8 @@ class Pulse:
 
     def __init__(self):
         self.lock = threading.Lock()
+        self.cycles = 0
+        self.completed_at = 0
         self.mode = "STARTING"
         self.beats = {"engine": (time.monotonic(), "STARTING")}
 
@@ -206,8 +209,14 @@ class Pulse:
 
     def cycle(self, mode):
         with self.lock:
+            self.cycles += 1
+            self.completed_at = elapsed()
             self.mode = mode
             self.beats["engine"] = (time.monotonic(), "COMPLETED")
+
+    def completed(self):
+        with self.lock:
+            return self.cycles, self.completed_at
 
     def snapshot(self):
         with self.lock:
@@ -216,7 +225,13 @@ class Pulse:
                 k: dict(age=round(max(0, now - t), 2), state=v)
                 for k, (t, v) in self.beats.items()
             }
-            return dict(pid=os.getpid(), mode=self.mode, beats=rows)
+            return dict(
+                pid=os.getpid(),
+                mode=self.mode,
+                cycle_mode=self.mode,
+                cycles=self.cycles,
+                beats=rows,
+            )
 
 
 class Window:

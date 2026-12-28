@@ -250,6 +250,27 @@ class Access:
         with closing(sqlite3.connect(self.path)) as db, db:
             yield db
 
+    def available(self):
+        """Probe the login write path without recording an attempt or credentials."""
+        for field, size in (("salt", 32), ("verifier", 64)):
+            value = self.config.get(field)
+            if (
+                type(value) is not str
+                or len(value) != size
+                or not all(c in "0123456789abcdef" for c in value)
+            ):
+                return False
+        try:
+            uri = self.path.resolve().as_uri() + "?mode=rw"
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.05)) as db:
+                db.execute("begin immediate")
+                db.execute("select hash,tag,created,expires from sessions limit 0")
+                db.execute("select ip,at from attempts limit 0")
+                db.rollback()
+            return True
+        except (OSError, sqlite3.Error):
+            return False
+
     def login(self, ip, password):
         require(isinstance(password, str) and len(password) <= 128, "Entrada inválida")
         with self.tx() as db:

@@ -117,3 +117,26 @@ class Trace:
                     self.stacks("waiting")
                 except Exception:
                     pass  # diagnostics must not disable the hard deadline
+
+
+class PreparationTrace(Trace):
+    """S1's identical hard bounds when startup touched the DB without a runtime."""
+
+    def __init__(self, root, notice):
+        super().__init__(None, notice)
+        self.root = root
+
+    def emit(self, action, **extra):
+        health.log(
+            self.root,
+            "S1_PREP",
+            json.dumps(
+                dict(
+                    action=action,
+                    phase=self.phase,
+                    pid=os.getpid(),
+                    left_ms=round((self.deadline - time.monotonic()) * 1000),
+                    **extra,
+                )
+            ),
+        )

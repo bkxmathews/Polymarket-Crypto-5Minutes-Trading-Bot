@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from decimal import Decimal as D, ROUND_CEILING
 from .market import Market, require
 
-from . import migration, emergency, forensic, transactions
+from . import migration, emergency, forensic, transactions, lifecycle
 
 UNIT = 10**6
 OPEN = ("RESERVED", "ACK", "UNKNOWN")
@@ -439,11 +439,12 @@ class Ledger:
         self.gate.inspect()
         self.reconcile_emergency()
         with self.tx() as db:
-            require(
-                db.execute("pragma integrity_check").fetchone()[0] == "ok"
-                and not db.execute("pragma foreign_key_check").fetchone(),
-                "Banco inválido",
-            )
+            with lifecycle.interruptible_checks(db):
+                require(
+                    db.execute("pragma integrity_check").fetchone()[0] == "ok"
+                    and not db.execute("pragma foreign_key_check").fetchone(),
+                    "Banco inválido",
+                )
             before = db.execute("select mode from control").fetchone()[0]
             for r in db.execute(
                 "select id from orders where state='UNKNOWN'"
