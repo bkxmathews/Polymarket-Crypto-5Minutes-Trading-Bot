@@ -114,7 +114,7 @@ class Worker:
 
     def draining(self):
         # Direct TERM/INT must transfer control to S1, including a long final full.
-        if self.channel and self.reason in ("SIGTERM", "SIGINT", "DISABLED"):
+        if self.channel and self.reason in ("SIGTERM", "SIGINT", "DISABLED", "IP_GONE"):
             try:
                 self.channel.send("DRAIN")
             except ProtocolError as exc:

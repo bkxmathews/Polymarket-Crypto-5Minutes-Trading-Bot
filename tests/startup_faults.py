@@ -136,6 +136,29 @@ def install(work):
     )
     inject(
         "practice/web",
+        "        TCPServer.server_bind(self)",
+        """
+        if _first() and _case in ("missing_bind_ip","return_bind_ip"):
+            start=getattr(self,"test_bind_start",None)
+            if start is None:
+                self.test_bind_start=start=_tm.monotonic()
+                _mark("bind_ip_lost")
+            if _case=="missing_bind_ip" or _tm.monotonic()-start < 1.3:
+                raise OSError(errno.EADDRNOTAVAIL,"synthetic address loss")
+            _mark("bind_ip_return")
+        TCPServer.server_bind(self)""",
+    )
+    inject(
+        "practice/web",
+        "        self.listener.start()",
+        """
+        if _case=="thread_failure" and _first():
+            _mark("failed_listener")
+            raise RuntimeError("thread admission")
+        self.listener.start()""",
+    )
+    inject(
+        "practice/web",
         "        server.server_activate()",
         """
         if _first() and _case=="activation_term":
@@ -178,6 +201,9 @@ def install(work):
         "    def loop(self, wake, done):",
         """    def loop(self, wake, done):
         _mark("engine")
+        if _first() and _case=="no_first_cycle":
+            done.wait(120)
+            return
         if _first() and _case=="engine":
             _tm.sleep(_delay)
             _mark("engine_ready")""",

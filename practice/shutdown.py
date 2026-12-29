@@ -52,7 +52,8 @@ class Trace:
             elapsed_ms=round((now - self.started) * 1000),
             left_ms=round((self.deadline - now) * 1000),
             generation=s.generation,
-            listener=self.runtime.listener.is_alive(),
+            listener=self.runtime.listener is not None
+            and self.runtime.listener.is_alive(),
             handlers=len(s.active),
             engine=s.worker.is_alive(),
             step=getattr(s.engine, "shutdown_step", "cycle"),

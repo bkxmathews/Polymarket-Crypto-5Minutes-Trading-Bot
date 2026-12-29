@@ -263,6 +263,72 @@ class Contract(unittest.TestCase):
         m.watch = accepted()
         return m
 
+    def test_starting_may_wait_for_first_cycle_once_without_becoming_ready(self):
+        m = self.monitor()
+        m.probe.check.return_value = dict(
+            sample(),
+            cycles=0,
+            completed_us=0,
+            cycle_mode="STARTING",
+            beats={"engine": {"state": "STARTING", "age": 1}},
+        )
+        with patch.object(health, "local_ip", return_value=True):
+            for clock in (102, 119, 126, 190):
+                with patch.object(supervision, "now", return_value=clock):
+                    m.observe(lambda: False)
+                self.assertEqual(m.watch.deadline, 101 + health.STALL)
+                self.assertFalse(m.watch.ready)
+                self.assertEqual(m.previous, "WAIT_ENGINE")
+            m.watch.step(("LISTENER", 2, 0), 190)
+            self.assertEqual(m.watch.deadline, 101 + health.STALL)
+            with self.assertRaises(r.Expired):
+                m.deadlines(191)
+
+    def test_invalid_starting_cannot_obtain_cycle_allowance(self):
+        for overrides in (
+            dict(auth=False),
+            dict(engine_alive=False),
+            dict(storage_ok=False),
+            dict(guard_ok=False),
+            dict(cycles=1),
+        ):
+            m = self.monitor()
+            first = dict(
+                sample(),
+                cycles=0,
+                completed_us=0,
+                cycle_mode="STARTING",
+                beats={"engine": {"state": "STARTING", "age": 1}},
+            )
+            m.probe.check.return_value = dict(first, **overrides)
+            with (
+                patch.object(health, "local_ip", return_value=True),
+                patch.object(supervision, "now", return_value=102),
+            ):
+                m.observe(lambda: False)
+            self.assertEqual(m.watch.deadline, 118)
+            self.assertFalse(m.watch.first_cycle_pending)
+            self.assertFalse(m.watch.ready)
+
+    def test_cli_cycle_floor_and_time(self):
+        event = {"verified": [1, 101000000]}
+        self.assertTrue(r.consistent_cycle(event, sample(), 102))
+        self.assertTrue(
+            r.consistent_cycle(
+                event, dict(sample(), cycles=2, completed_us=101900000), 102
+            )
+        )
+        for change in (
+            dict(completed_us=100999999),
+            dict(cycles=2),
+            dict(completed_us=101000001),
+            dict(cycles=2, completed_us=102000001),
+            dict(cycles=42, completed_us=102000000),
+        ):
+            self.assertFalse(r.consistent_cycle(event, dict(sample(), **change), 102))
+        self.assertFalse(r.consistent_cycle({}, sample(), 102))
+        self.assertFalse(r.consistent_cycle(event, sample(), 101 + health.STALL))
+
     def test_must_have_both_proofs(self):
         m = self.monitor()
         with (

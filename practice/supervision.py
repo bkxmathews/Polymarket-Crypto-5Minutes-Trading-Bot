@@ -42,7 +42,9 @@ class Status:
         self.pid = os.getpid()
         self.last = {}
 
-    def publish(self, phase, pid=0, generation=0, reason="", **fields):
+    def publish(
+        self, phase, pid=0, generation=0, reason="", *, verified=None, **fields
+    ):
         data = dict(
             instance=self.journal.instance,
             supervisor=self.pid,
@@ -63,8 +65,13 @@ class Status:
                 **fields,
             )
             self.last = data
+        # Keep fresh, private cycle evidence for CLI correlation without
+        # adding one forensic journal entry per ordinary cycle.
         custody.publish(
-            self.root, custody.STATE, dict(data, at=int(now() * 1e6)), durable=False
+            self.root,
+            custody.STATE,
+            dict(data, at=int(now() * 1e6), verified=verified),
+            durable=False,
         )
 
 
@@ -222,9 +229,32 @@ class Monitor:
                 self.outcome("FAILED", cause)
             return
         self.link_errors = 0
+        # A first cycle can process several batches of provider timeouts.
+        # Require real, authenticated local capabilities first. Never extend
+        # on a mismatched claim, cycle number or subsequent status report.
+        if (
+            cause == "ENGINE"
+            and not w.first_cycle_pending
+            and not w.ready
+            and not w.cycles
+            and not report["cycles"]
+            and not report["completed_us"]
+            and report.get("cycle_mode") == "STARTING"
+            and report["beats"]["engine"].get("state") == "STARTING"
+            and report.get("engine_alive") is True
+        ):
+            w.awaiting_cycle(clock)
+            self.note(
+                "AUTHENTICATED",
+                generation=generation,
+                engine_deadline=int(w.deadline * 1e6),
+            )
         if cause != "OK":
-            self.outcome(cause, cause)
-            if cause == "ENGINE" and not w.ready:
+            if cause == "ENGINE" and not w.ready and w.first_cycle_pending:
+                self.outcome("WAIT_ENGINE", cause)
+            else:
+                self.outcome(cause, cause)
+            if cause == "ENGINE" and not w.ready and not w.first_cycle_pending:
                 self.due = clock + min(1, health.CHECK)
             return
         if (
@@ -250,7 +280,12 @@ class Monitor:
             )
         self.no_link = self.degraded = None
         self.outcome("OK", result=report)
-        self.status.publish("READY_" + report["mode"], self.child.pid, generation)
+        self.status.publish(
+            "READY_" + report["mode"],
+            self.child.pid,
+            generation,
+            verified=[w.cycles, w.cycle_us],
+        )
 
     def run(self, stopping):
         skew = now() - time.monotonic()

@@ -99,8 +99,13 @@ EXTRA = {
             "cycle_stall",
             "noip",
             "quarantine",
+            "missing_bind_ip",
+            "return_bind_ip",
+            "thread_failure",
+            "no_first_cycle",
         )
     },
+    "first_21": ("engine", 21),
     "body61": ("recover", 61),
     "sup_kill": ("sup_kill", 8),
     **{"cancel_" + s: ("cancel_" + s, 0) for s in readiness.STATES[1:]},
@@ -119,7 +124,7 @@ DIRECT = {
 }
 STOPS = {"cli_pre", "cli_body", "cli_check"}
 LOST = {"orphan", "double_loss", "orphan_periodic", "orphan_native", "orphan_transport"}
-DENIED = {"noip", "sup_kill", "quarantine", "keylock", "budget"}
+DENIED = {"noip", "sup_kill", "quarantine", "keylock", "budget", "missing_bind_ip"}
 NO_INJECTION = {
     "pure",
     "keylock",
@@ -796,6 +801,21 @@ class Trial:
         if k == "loop":
             assert i["workers"] == i["full"] == 5 and not i["restarts"]
             assert sum(r["event"] == "sql_begin" for r in i["trace"]) == 5
+        if k == "missing_bind_ip":
+            assert self.got("bind_ip_lost") and i["start_rc"] == 1
+            assert i["workers"] == i["full"] == 1 and not i["restarts"]
+            assert not i["listeners"] and not self.got("engine")
+            assert custody.read(self.root / custody.STATE)["phase"] == "IP_UNAVAILABLE"
+            assert not custody.read(self.root / custody.BUDGET)["marks"]
+        if k == "return_bind_ip":
+            assert self.got("bind_ip_lost") and self.got("bind_ip_return")
+            assert i["workers"] == i["listeners"] == i["full"] == 1
+        if k == "thread_failure":
+            assert self.got("failed_listener") and i["workers"] == i["full"] == 2
+            assert i["listeners"] == i["probes"] == i["restarts"] == 1
+        if k == "no_first_cycle":
+            assert i["start_s"] >= health.STALL and i["workers"] == 2
+            assert i["probes"] == i["restarts"] == 1 and not i["forced"]
         if k == "quarantine":
             assert (self.root / storage.BLOCK).exists()
         if k in LOST:

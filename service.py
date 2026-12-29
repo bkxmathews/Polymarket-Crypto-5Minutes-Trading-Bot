@@ -287,6 +287,9 @@ def one_worker(probe, stopping, publication, circuit, adopted, timeout):
         raise RuntimeError("helper")
     code = child.returncode if child else 1
     clean = code == 0 and bool(result)
+    if clean and result.get("reason") == "IP_GONE" and not stopping():
+        circuit.finish(False, "NO_BIND_IP")
+        return "NETWORK", code, result
     # Classify a *confirmed* direct INT/TERM separately from parent recovery.
     early_signal = (
         code in (-signal.SIGINT, -signal.SIGTERM, 130)
@@ -480,8 +483,11 @@ def confirmed(snapshot):
         if snapshot[key] != current[key]:
             return None
     if (
-        not (0 <= readiness.now() - current["at"] / 1e6 <= 3 * health.CHECK)
+        not readiness.consistent_cycle(snapshot, report, readiness.now())
+        or not readiness.consistent_cycle(current, report, readiness.now())
+        or not (0 <= readiness.now() - current["at"] / 1e6 <= 3 * health.CHECK)
         or current["phase"] != "READY_" + report["mode"]
+        or not custody.held(ROOT / custody.FAMILY)
         or not busy(LOCK)
         or not busy(ROOT / "worker.lock")
         or STOP.exists()

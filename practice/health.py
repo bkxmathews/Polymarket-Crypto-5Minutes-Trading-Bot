@@ -10,13 +10,13 @@ import ssl
 import stat
 import threading
 import time
-from .readiness import now as elapsed
+from .readiness import ENGINE_STALL, now as elapsed
 from collections import deque
 from datetime import datetime, timezone
 
 CHECK = 5
 TIMEOUT = 2
-STALL = 90
+STALL = ENGINE_STALL
 GRACE = 25
 FAILURES = 3
 

@@ -1,5 +1,6 @@
 """Single-user HTTPS dashboard, separate worker and emergency control."""
 
+import errno
 import json
 import sqlite3
 import sys
@@ -516,7 +517,26 @@ def _prepare(server, root, cfg):
 
     server.worker = threading.Thread(target=run_engine, daemon=True)
     lifecycle.step("ENGINE_ARMED")
-    server.server_bind()  # reserve an address without enabling listen/accept
+    # An IP may disappear between supervisor preflight and bind(2).
+    # Never fall back to a wildcard, spend restart credit or misclassify
+    # another application's occupied port as an unavailable IP.
+    until = lifecycle.now() + health.CHECK
+    while True:
+        lifecycle.check()
+        try:
+            server.server_bind()  # reserve an address without enabling listen/accept
+            break
+        except OSError as exc:
+            if not lifecycle.current or exc.errno not in (
+                errno.EADDRNOTAVAIL,
+                errno.ENETDOWN,
+                errno.ENETUNREACH,
+            ):
+                raise
+            if lifecycle.now() >= until:
+                lifecycle.current.reason = "IP_GONE"
+                raise lifecycle.Cancelled() from exc
+            time.sleep(0.2)
     lifecycle.step("LISTENER_BOUND")
     with lifecycle.admission():
         server.server_activate()
@@ -607,7 +627,7 @@ def start_server(root, port=8501, *, notice=None):
 class Runtime:
     """Own the single engine independently of replaceable HTTPS listeners."""
 
-    def __init__(self, server):
+    def __init__(self, server, *, defer=False):
         self.server = server
         self.address = server.server_address
         self.repair = threading.Event()
@@ -616,9 +636,15 @@ class Runtime:
         self.retry = 0
         self.delay = 1
         self.offline = False
+        self.listener = None
+        if not defer:
+            self.activate()
+
+    def activate(self):
+        server = self.server
+        server.store.audit.start()
         self.launch()
         server.store.monitor.next_anchor = 0
-        server.store.audit.start()
         server.store.audit.emit(
             "runtime_start",
             incident=forensic.tag(server.store.gate.status()["incident"]),
@@ -660,9 +686,9 @@ class Runtime:
             s.retired.set()
             s.expire()
         with stage("listener_join"):
-            if self.listener.ident is not None:
+            if self.listener is not None and self.listener.ident is not None:
                 self.listener.join(1)
-            if self.listener.is_alive():
+            if self.listener is not None and self.listener.is_alive():
                 raise TimeoutError("Listener ainda ativo")
         with stage("listener_close"):
             s.server_close()
@@ -827,9 +853,12 @@ def serve():
             notice.close()
         return
 
-    runtime = Runtime(server)
+    # From this point the engine may already own live helpers. Failures
+    # starting the listener must also pass through the bounded S1 drain.
+    runtime = Runtime(server, defer=True)
     reason = "Falha técnica"
     try:
+        runtime.activate()
         lifecycle.step("ACCEPTING")
         print(
             "Prática · https://" + runtime.server.access.address + ":8501", flush=True

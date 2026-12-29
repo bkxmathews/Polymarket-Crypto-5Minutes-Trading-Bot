@@ -12,6 +12,7 @@ import time
 FRAME = 512
 BATCH = 12
 LAG = 5
+ENGINE_STALL = 90  # also the operating watchdog's maximum age of a completed cycle
 BOOT_CLOCK = getattr(time, "CLOCK_BOOTTIME", None)
 if BOOT_CLOCK is not None:
     try:
@@ -152,7 +153,9 @@ PHASE = {
 
 
 def ceiling(timeout):
-    return 2 * timeout + 65
+    # The engine allowance is earned once, only by a verified live endpoint.
+    # Previous phases (including first TLS evidence) keep their own bounds.
+    return 2 * timeout + 65 + ENGINE_STALL
 
 
 class Attempt:
@@ -174,7 +177,7 @@ class Attempt:
         self.state = "SPAWNED"
         self.progress = self.generation = self.cycles = 0
         self.cycle_time = self.accepted = None
-        self.permitted = self.ready = False
+        self.permitted = self.ready = self.first_cycle_pending = False
         self.last = start
 
     def check(self, clock):
@@ -217,10 +220,47 @@ class Attempt:
             self.state = kind
         self.last = clock
 
+    def awaiting_cycle(self, clock):
+        """One-way boundary from verified access to the first engine result."""
+        self.check(clock)
+        require(
+            self.state == "ACCEPTING"
+            and not self.ready
+            and not self.cycles
+            and not self.first_cycle_pending
+        )
+        self.first_cycle_pending = True
+        # Count from initial acceptance, never from this (potentially late)
+        # report. Neither another listener nor a heartbeat resets this budget.
+        self.deadline = min(self.end, self.accepted + ENGINE_STALL)
+        self.check(clock)
+
     def grant(self, clock):
         self.check(clock)
         require(self.state == "ENGINE_ARMED" and not self.permitted)
         self.permitted = True
+
+
+def consistent_cycle(status, report, clock):
+    """A CLI challenge may be newer, never older than the corroborated cycle."""
+    anchor = status.get("verified")
+    if (
+        type(anchor) is not list
+        or len(anchor) != 2
+        or not all(integer(i, 1) for i in anchor)
+    ):
+        return False
+    cycles, stamp = anchor
+    diff = report["cycles"] - cycles
+    elapsed = report["completed_us"] - stamp
+    return (
+        0 <= clock - stamp / 1e6 < ENGINE_STALL
+        and report["completed_us"] <= int(clock * 1e6)
+        and (
+            (diff == elapsed == 0)
+            or (elapsed > 0 and 0 < diff <= 1 + elapsed // 100000)
+        )
+    )
 
 
 def proof(result, identity, generation, stall):
