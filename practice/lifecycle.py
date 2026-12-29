@@ -10,7 +10,7 @@ import sqlite3
 import time
 
 from . import custody
-from .readiness import Channel, ProtocolError, now, require
+from .readiness import LISTENER_LIMIT, Channel, ProtocolError, now, require
 
 current = None
 RECEIPT = "s3.exit"
@@ -108,6 +108,11 @@ class Worker:
         # thread's control messages.
         return (
             self.reason is not None
+            or (
+                self.permit_until is not None
+                and self.phase != "ACCEPTING"
+                and now() >= self.permit_until
+            )
             or (self.root / "disabled").exists()
             or (self.channel is not None and os.getppid() != self.parent)
         )
@@ -135,7 +140,7 @@ class Worker:
                             require(
                                 self.phase == "ENGINE_ARMED"
                                 and not self.permit
-                                and now() < number / 1e6 <= now() + 17
+                                and now() < number / 1e6 <= now() + LISTENER_LIMIT
                                 and not value
                             )
                             self.permit = True

@@ -264,8 +264,12 @@ class Access:
             uri = self.path.resolve().as_uri() + "?mode=rw"
             with closing(sqlite3.connect(uri, uri=True, timeout=0.05)) as db:
                 db.execute("begin immediate")
-                db.execute("select hash,tag,created,expires from sessions limit 0")
-                db.execute("select ip,at from attempts limit 0")
+                # Exercise the actual INSERT permissions, column layout and
+                # write lock without inserting even a provisional row.
+                db.execute(
+                    "insert into sessions select hash,tag,created,expires from sessions where 0"
+                )
+                db.execute("insert into attempts select ip,at from attempts where 0")
                 db.rollback()
             return True
         except (OSError, sqlite3.Error):

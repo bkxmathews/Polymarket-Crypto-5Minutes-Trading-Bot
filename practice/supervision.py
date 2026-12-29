@@ -91,7 +91,7 @@ class Monitor:
         self.due = start
         self.offline = self.degraded = self.no_link = None
         self.lagged = False
-        self.stamped = None
+        self.stamped = self.last_proof = None
         self.stage()
 
     def stage(self):
@@ -161,7 +161,13 @@ class Monitor:
             )
         self.previous, self.problem = action, cause
         if action != "OK":
-            self.status.publish(action, self.child.pid, w.generation, cause)
+            self.status.publish(
+                action,
+                self.child.pid,
+                w.generation,
+                cause,
+                deadline=None if w.ready else int(w.deadline * 1e6),
+            )
 
     def deadlines(self, clock):
         w = self.watch
@@ -181,6 +187,11 @@ class Monitor:
                 self.outcome("STALLED", "NO_CYCLE")
             if clock - w.cycle_time >= health.STALL + 2 * health.CHECK:
                 return "NO_CYCLE"
+            # Give the engine its two final checks. An overlapping IP loss
+            # must not relabel a real stall as a graceful network shutdown.
+            return None
+        if self.last_proof is not None and clock - self.last_proof >= health.STALL:
+            return "NETWORK" if self.offline is not None else "NO_PROOF"
         if self.no_link is not None and clock - self.no_link >= health.STALL:
             return "NETWORK" if self.offline is not None else "NO_PROOF"
         if self.degraded is not None and clock - self.degraded >= health.STALL:
@@ -190,7 +201,9 @@ class Monitor:
         w = self.watch
         clock = now()
         self.due = clock + health.CHECK
-        if not health.local_ip(self.probe.address):
+        available = health.local_ip(self.probe.address)
+        w.link(available, clock)
+        if not available:
             if self.no_link is None:
                 self.no_link = clock
             self.offline = clock
@@ -254,7 +267,17 @@ class Monitor:
                 self.outcome("WAIT_ENGINE", cause)
             else:
                 self.outcome(cause, cause)
-            if cause == "ENGINE" and not w.ready and not w.first_cycle_pending:
+            if (
+                not w.ready
+                and not w.first_cycle_pending
+                and (
+                    cause == "ENGINE"
+                    or (
+                        cause in ("AUTH", "STORAGE", "C1")
+                        and w.deadline - clock <= 2 * health.CHECK
+                    )
+                )
+            ):
                 self.due = clock + min(1, health.CHECK)
             return
         if (
@@ -279,6 +302,7 @@ class Monitor:
                 elapsed_ms=round(1000 * (clock - w.start)),
             )
         self.no_link = self.degraded = None
+        self.last_proof = clock
         self.outcome("OK", result=report)
         self.status.publish(
             "READY_" + report["mode"],

@@ -168,7 +168,15 @@ class Probe:
                 if remaining <= 0:
                     raise TimeoutError()
                 tls.settimeout(remaining)
-                timer = threading.Timer(remaining, disconnect, (tls,))
+                expired = threading.Event()
+
+                def expire():
+                    # shutdown(2) can surface as SSLEOFError, not TimeoutError.
+                    # Only attribute it to our clock if this probe fired.
+                    expired.set()
+                    disconnect(tls)
+
+                timer = threading.Timer(remaining, expire)
                 timer.daemon = True
                 timer.start()
                 try:
@@ -187,7 +195,15 @@ class Probe:
                     if result["nonce"] != nonce.split(".")[1]:
                         raise ValueError("Resposta inválida")
                     result["ms"] = round(1000 * (time.monotonic() - started))
+                    if expired.is_set() or time.monotonic() - started >= timeout:
+                        raise TimeoutError()
                     return result
+                except ssl.SSLCertVerificationError:
+                    raise
+                except (OSError, http.client.HTTPException, ValueError) as exc:
+                    if expired.is_set():
+                        raise TimeoutError() from exc
+                    raise
                 finally:
                     timer.cancel()
                     timer.join()

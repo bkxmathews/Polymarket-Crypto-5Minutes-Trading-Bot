@@ -106,6 +106,12 @@ EXTRA = {
         )
     },
     "first_21": ("engine", 21),
+    "first_89": ("engine", 89),
+    "first_91": ("late_cycle", 91),
+    "listener_9": ("before_bound", 9),
+    "listener_11": ("bound", 11),
+    "auth_15_5": ("auth_start", 15.5),
+    "auth_18": ("auth_start", 18),
     "body61": ("recover", 61),
     "sup_kill": ("sup_kill", 8),
     **{"cancel_" + s: ("cancel_" + s, 0) for s in readiness.STATES[1:]},
@@ -291,6 +297,10 @@ class Trial:
         self.info["size"] = self.db.stat().st_size
         assert abs(self.info["size"] - 252813312) < 65536
         with socket.socket() as sock:
+            if self.kind in PAIR:
+                # Match HTTPServer so a previous pair's TIME_WAIT does not
+                # prevent the preflight bind. A live listener still excludes us.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", 8501 if self.kind in PAIR else 0))
             self.port = sock.getsockname()[1]
         self.work.mkdir()
@@ -626,7 +636,12 @@ class Trial:
             )
         if k == "cycle_stall":
             wait(lambda: self.seen("TECHNICAL_RESTART"), 120)
-            wait(lambda: self.text().count("WATCH_OK") >= 2)
+            # A first worker can emit several WATCH_OK during IP oscillation.
+            # Require a fresh proof *after* the actual restart, by attempt 2.
+            wait(
+                lambda: "WATCH_OK" in self.text().rsplit("TECHNICAL_RESTART", 1)[1], 20
+            )
+            assert custody.read(self.root / custody.STATE)["attempt"] == 2
         self.authenticated()
         assert self.cli("status") == 0
         if k == "loop":
@@ -813,7 +828,19 @@ class Trial:
         if k == "thread_failure":
             assert self.got("failed_listener") and i["workers"] == i["full"] == 2
             assert i["listeners"] == i["probes"] == i["restarts"] == 1
-        if k == "no_first_cycle":
+        if k == "before_bound":
+            assert (
+                i["workers"] == i["full"] == i["listeners"] == 1
+                and i["start_s"] >= self.delay
+            )
+        if k == "auth_start":
+            assert self.got("held_auth") and self.got("released_auth")
+            assert i["start_s"] >= min(self.delay, readiness.AUTH_LIMIT)
+            assert i["workers"] == (2 if self.delay > readiness.AUTH_LIMIT else 1)
+            assert i["probes"] == 1 and not i["forced"]
+        if k == "late_cycle":
+            assert self.got("late_cycle_scheduled") and self.got("late_cycle_cancelled")
+        if k in ("no_first_cycle", "late_cycle"):
             assert i["start_s"] >= health.STALL and i["workers"] == 2
             assert i["probes"] == i["restarts"] == 1 and not i["forced"]
         if k == "quarantine":

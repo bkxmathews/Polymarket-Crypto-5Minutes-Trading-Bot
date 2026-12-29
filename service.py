@@ -62,11 +62,17 @@ def busy(path):
 
 
 def terminate(
-    child, timeout=shutdown.DRAIN + shutdown.MARGIN, notice=None, publication=None
+    child,
+    timeout=shutdown.DRAIN + shutdown.MARGIN,
+    notice=None,
+    publication=None,
+    *,
+    notify=True,
 ):
     if child.poll() is not None:
         return
-    child.terminate()
+    if notify:
+        child.terminate()
     try:
         child.wait(timeout)
     except subprocess.TimeoutExpired:
@@ -255,7 +261,11 @@ def one_worker(probe, stopping, publication, circuit, adopted, timeout):
                         publication.publish("CANCELLING", child.pid, reason=why)
                     except Exception as exc:
                         journal.note("STATE_FAILED", exc=exc)
-                    if wire:
+                    # Direct signal or worker-initiated S1 drainage: a second
+                    # TERM can kill an interpreter after its handlers have
+                    # gone away, even after a valid BEFORE_STORE receipt.
+                    draining = why == "DRAIN"
+                    if wire and not draining:
                         try:
                             wire.send("CANCEL")
                         except readiness.ProtocolError:
@@ -268,7 +278,12 @@ def one_worker(probe, stopping, publication, circuit, adopted, timeout):
                         except subprocess.TimeoutExpired:
                             pass
                     journal.note("DRAINING", worker=child.pid, reason=why)
-                    terminate(child, notice=notice, publication=publication)
+                    terminate(
+                        child,
+                        notice=notice,
+                        publication=publication,
+                        notify=not (draining or (wire and exit_proof(wire))),
+                    )
                 if wire and child.returncode == 0:
                     result = exit_proof(wire)
                 journal.note(

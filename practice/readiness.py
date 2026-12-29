@@ -12,6 +12,9 @@ import time
 FRAME = 512
 BATCH = 12
 LAG = 5
+LISTENER_LIMIT = 10  # 5 s bind retry, interlock + listener/thread dispatch
+AUTH_LIMIT = 17  # 3 polling intervals + one complete HTTPS challenge
+JOIN_LIMIT = 7  # after a timely first cycle, one interval plus one challenge
 ENGINE_STALL = 90  # also the operating watchdog's maximum age of a completed cycle
 BOOT_CLOCK = getattr(time, "CLOCK_BOOTTIME", None)
 if BOOT_CLOCK is not None:
@@ -146,16 +149,16 @@ PHASE = {
     "STORE_OPEN": "STORE",
     "C1_BOUND": "STORE",
     "RECONCILING": "RECOVERY",
-    "ENGINE_ARMED": "PROOF",
-    "LISTENER_BOUND": "PROOF",
-    "ACCEPTING": "PROOF",
+    "ENGINE_ARMED": "LISTENER",
+    "LISTENER_BOUND": "LISTENER",
+    "ACCEPTING": "AUTH",
 }
 
 
 def ceiling(timeout):
-    # The engine allowance is earned once, only by a verified live endpoint.
-    # Previous phases (including first TLS evidence) keep their own bounds.
-    return 2 * timeout + 65 + ENGINE_STALL
+    # 10 imports + (T+3) inspection + 15 access + 10 store + (T+10)
+    # reconciliation. First-cycle and IP/auth clocks overlap after ACCEPTING.
+    return 2 * timeout + 48 + LISTENER_LIMIT + ENGINE_STALL + JOIN_LIMIT
 
 
 class Attempt:
@@ -169,20 +172,40 @@ class Attempt:
             ACCESS=15,
             STORE=10,
             RECOVERY=timeout + 10,
-            PROOF=17,
+            LISTENER=LISTENER_LIMIT,
+            AUTH=AUTH_LIMIT,
         )
         self.start = start
         self.end = start + ceiling(timeout)
         self.deadline = start + self.budgets["IMPORT"]
         self.state = "SPAWNED"
         self.progress = self.generation = self.cycles = 0
-        self.cycle_time = self.accepted = None
+        self.cycle_time = self.accepted = self.remaining_auth = None
         self.permitted = self.ready = self.first_cycle_pending = False
         self.last = start
+        self.granted_us = None
 
     def check(self, clock):
         if not self.ready and clock >= self.deadline:
             raise Expired(self.state)
+
+    def link(self, available, clock):
+        """Count only observable IP outages, never TLS/auth failures, as offline.
+
+        The parent measures this itself. Even a flapping IP cannot move the
+        fixed cap, defer import/inspection or forgive a stalled engine.
+        """
+        if self.ready or self.first_cycle_pending:
+            return
+        self.check(clock)
+        require(self.state == "ACCEPTING")
+        cap = min(self.end, self.accepted + ENGINE_STALL)
+        if not available and self.remaining_auth is None:
+            self.remaining_auth = self.deadline - clock
+            self.deadline = cap
+        elif available and self.remaining_auth is not None:
+            self.deadline = min(cap, clock + self.remaining_auth)
+            self.remaining_auth = None
 
     def step(self, message, clock):
         self.check(clock)
@@ -192,12 +215,20 @@ class Attempt:
             self.progress = number
         elif kind == "CYCLE":
             require(self.state == "ACCEPTING" and number > self.cycles)
-            require(self.cycles < number <= 1 + int((clock - self.start) * 10))
+            require(
+                self.granted_us is not None
+                and self.granted_us <= value <= int(clock * 1e6)
+                and number <= 1 + (value - self.granted_us) // 100000
+            )
             stamp = value / 1e6
             require(
                 self.start - 1e-6 <= stamp <= clock
                 and (self.cycle_time is None or stamp > self.cycle_time)
             )
+            if self.first_cycle_pending and not self.cycles:
+                # The private proof was timely. Allow a bounded last
+                # cross-check, without forgiving a late cycle on either side.
+                self.deadline = min(self.end, max(self.deadline, clock + JOIN_LIMIT))
             self.cycles, self.cycle_time, self.cycle_us = number, stamp, value
         elif kind == "LISTENER":
             require(
@@ -239,6 +270,7 @@ class Attempt:
         self.check(clock)
         require(self.state == "ENGINE_ARMED" and not self.permitted)
         self.permitted = True
+        self.granted_us = int(clock * 1e6)
 
 
 def consistent_cycle(status, report, clock):

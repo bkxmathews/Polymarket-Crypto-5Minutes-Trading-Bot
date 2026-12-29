@@ -512,7 +512,9 @@ def _prepare(server, root, cfg):
     engine.lab.pulse = server.pulse
 
     def run_engine():
-        if not lifecycle.current or not lifecycle.current.revoked():
+        if not server.done.is_set() and (
+            not lifecycle.current or not lifecycle.current.revoked()
+        ):
             engine.loop(server.wake, server.done)
 
     server.worker = threading.Thread(target=run_engine, daemon=True)
@@ -654,7 +656,11 @@ class Runtime:
 
     def launch(self):
         def listen(s):
-            if lifecycle.current and lifecycle.current.revoked():
+            if (
+                s.retired.is_set()
+                or s.done.is_set()
+                or (lifecycle.current and lifecycle.current.revoked())
+            ):
                 return
             try:
                 s.serve_forever(0.25)
@@ -696,7 +702,7 @@ class Runtime:
             deadline = time.monotonic() + 1
             while s.expire() and time.monotonic() < deadline:
                 time.sleep(0.025)
-            if self.listener.is_alive() or s.expire():
+            if (self.listener is not None and self.listener.is_alive()) or s.expire():
                 raise TimeoutError("Interface não encerrou")
 
     def tick(self):

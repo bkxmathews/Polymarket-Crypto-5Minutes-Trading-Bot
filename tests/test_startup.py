@@ -183,12 +183,80 @@ class Contract(unittest.TestCase):
                 w.step((state, 0, 0), instant)
                 if state == "ENGINE_ARMED":
                     w.grant(instant)
-                self.assertLessEqual(w.deadline, 2 * limit + 65)
+                self.assertLessEqual(w.deadline, 2 * limit + 48 + 10 + 17)
             with self.assertRaises(r.Expired):
-                w.check(2 * limit + 65)
+                w.check(2 * limit + 48 + 10 + 17)
         for bad in (4, 301, True, 999, 0):
             with self.assertRaises(r.ProtocolError):
                 r.Attempt(100, bad)
+
+    def test_half_open_boundaries_and_distinct_budgets(self):
+        # Real monotonic times on either side are exercised by startup_lab.
+        # Here a deterministic clock can also hit exact equality.
+        def boundary(w, expected):
+            self.assertAlmostEqual(w.deadline, expected)
+            w.check(expected - 0.000001)
+            for delay in (0, 0.000001):
+                with self.assertRaises(r.Expired):
+                    w.check(expected + delay)
+
+        self.assertEqual(r.AUTH_LIMIT, 3 * health.CHECK + health.TIMEOUT)
+        self.assertEqual(r.JOIN_LIMIT, health.CHECK + health.TIMEOUT)
+        for t in (5, 60, 300):
+            w = r.Attempt(0, t)
+            when = 1
+            for name in r.STATES[1:]:
+                w.step((name, 0, 0), when)
+                if name == "ENGINE_ARMED":
+                    w.grant(when)
+                if name == "LISTENER_BOUND":
+                    boundary(w, 11)
+                    when = 10
+            boundary(w, 27)
+            w.awaiting_cycle(26.999999)
+            boundary(w, 100)
+            w.step(("CYCLE", 1, 99999999), 99.999999)
+            boundary(w, 106.999999)
+            w.step(("CYCLE", 2, 102000000), 102)
+            boundary(w, 106.999999)
+            self.assertEqual(w.end, 2 * t + 155)
+
+    def test_absolute_ceiling_is_reachable_but_never_extended(self):
+        for t in (5, 60, 300):
+            w = r.Attempt(0, t)
+            for name in r.STATES[1:]:
+                clock = w.deadline - 0.0001
+                w.step((name, 0, 0), clock)
+                if name == "ENGINE_ARMED":
+                    w.grant(clock)
+            w.awaiting_cycle(w.deadline - 0.0001)
+            clock = w.deadline - 0.0001
+            w.step(("CYCLE", 1, int(clock * 1e6)), clock)
+            self.assertLessEqual(w.deadline, w.end)
+            self.assertLess(w.end - w.deadline, 0.001)
+            w.check(w.end - 0.001)
+            for at in (w.end, w.end + 0.000001):
+                with self.assertRaises(r.Expired):
+                    w.check(at)
+
+    def test_ip_loss_cannot_create_new_time(self):
+        w = accepted()
+        w.link(False, 110)
+        self.assertEqual(w.deadline, 191)
+        w.link(True, 150)
+        self.assertEqual(w.deadline, 158)
+        w.link(False, 157)
+        w.link(True, 190.9)
+        self.assertEqual(w.deadline, 191)
+        with self.assertRaises(r.Expired):
+            w.link(False, 191)
+        w = accepted()
+        w.awaiting_cycle(110)
+        for i in range(111, 191):
+            w.link(bool(i % 2), i)
+            self.assertEqual(w.deadline, 191)
+        with self.assertRaises(r.Expired):
+            w.step(("CYCLE", 1, 191000000), 191)
 
     def test_starting_is_not_evidence(self):
         report = sample()
@@ -225,6 +293,9 @@ class Contract(unittest.TestCase):
 
     def test_repeated_and_impossible_cycles(self):
         w = accepted()
+        for count, stamp in ((1, 100999999), (2, 101000005)):
+            with self.assertRaises(r.ProtocolError):
+                w.step(("CYCLE", count, stamp), 102)
         w.step(("CYCLE", 1, 101000000), 102)
         for count, stamp in (
             (0, 101000000),
@@ -397,6 +468,31 @@ class Contract(unittest.TestCase):
         self.assertEqual(why, "NETWORK")
         self.assertLessEqual(i, 19)
         m.wire.send.assert_not_called()
+
+    def test_operational_stall_and_proof_boundaries(self):
+        m = self.monitor()
+        w = m.watch
+        w.step(("CYCLE", 1, 101000000), 102)
+        w.ready = True
+        self.assertIsNone(m.deadlines(190.999999))
+        self.assertIsNone(m.deadlines(191))
+        self.assertEqual(m.previous, "STALLED")
+        m.offline = m.no_link = 101
+        self.assertIsNone(m.deadlines(200.999999))
+        self.assertEqual(m.deadlines(201), "NO_CYCLE")
+        self.assertEqual(m.deadlines(201.000001), "NO_CYCLE")
+        m = self.monitor()
+        w = m.watch
+        w.step(("CYCLE", 1, 101000000), 102)
+        w.ready = True
+        m.last_proof = 102
+        for t in range(103, 192):
+            w.step(("LISTENER", w.generation + 1, 0), t)
+            w.step(("CYCLE", w.cycles + 1, t * 1000000), t)
+            self.assertIsNone(m.deadlines(t))
+        self.assertIsNone(m.deadlines(191.999999))
+        self.assertEqual(m.deadlines(192), "NO_PROOF")
+        self.assertEqual(m.deadlines(192.000001), "NO_PROOF")
 
     def test_deadline_applies_after_slow_probe(self):
         m = self.monitor()
@@ -593,6 +689,10 @@ class Ownership(unittest.TestCase):
             db.execute("begin immediate")
             self.assertFalse(a.available())
             db.rollback()
+            self.assertTrue(a.available())
+            db.execute("alter table sessions add column incompatible")
+            self.assertFalse(a.available())
+            db.execute("alter table sessions drop column incompatible")
             self.assertTrue(a.available())
             a.config["verifier"] = "invalid"
             self.assertFalse(a.available())

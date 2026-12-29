@@ -129,7 +129,7 @@ def install(work):
         "practice/web",
         '    lifecycle.step("LISTENER_BOUND")',
         """
-    if _first() and _case=="bound":
+    if _first() and _case in ("bound","before_bound"):
         _mark("bound")
         _tm.sleep(_delay)
     lifecycle.step("LISTENER_BOUND")""",
@@ -152,6 +152,21 @@ def install(work):
         "practice/web",
         "        self.listener.start()",
         """
+        if _first() and _case=="auth_start":
+            held=threading.Event()
+            def hold_auth():
+                db=sqlite3.connect(self.server.access.path)
+                try:
+                    db.execute("begin immediate")
+                    _mark("held_auth")
+                    held.set()
+                    self.server.done.wait(_delay)
+                    db.rollback()
+                    _mark("released_auth")
+                finally:
+                    db.close()
+            threading.Thread(target=hold_auth,daemon=True).start()
+            assert held.wait(3)
         if _case=="thread_failure" and _first():
             _mark("failed_listener")
             raise RuntimeError("thread admission")
@@ -204,6 +219,11 @@ def install(work):
         if _first() and _case=="no_first_cycle":
             done.wait(120)
             return
+        if _first() and _case=="late_cycle":
+            _mark("late_cycle_scheduled")
+            if done.wait(_delay):
+                _mark("late_cycle_cancelled")
+                return
         if _first() and _case=="engine":
             _tm.sleep(_delay)
             _mark("engine_ready")""",
